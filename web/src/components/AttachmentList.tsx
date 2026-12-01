@@ -1,5 +1,8 @@
 // 消息附件渲染（#176）：图片内联缩略图，其它文件给下载按钮。
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {createPortal} from "react-dom";
+import {useModalFocusTrap} from "./useModalFocusTrap";
+import {useLocale} from "../i18n/locale";
 import type { Attachment } from "@agentparty/shared";
 import { fetchAttachmentBlob, fetchAttachmentSignedUrl, getToken } from "../lib/api";
 
@@ -51,18 +54,52 @@ export function useAttachmentBlobUrl(url: string): { src: string | null; failed:
   return { src, failed };
 }
 
+// 站内大图：不跳走页面，Esc / 点背景关闭；移动端铺满可视区，图片 contain 不撑破。
+function ImageLightbox({ src, alt, onClose, onError }: { src: string; alt: string; onClose: () => void; onError: () => void }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const zh = useLocale().locale === "zh";
+  useModalFocusTrap({active: true, containerRef, onEscape: onClose});
+  const dialog = (
+    <div ref={containerRef} tabIndex={-1} className="msg-lightbox" role="dialog" aria-modal="true" aria-label={alt}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
+      }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <button type="button" className="msg-lightbox-close" aria-label={zh ? "关闭图片" : "Close image"} onClick={onClose}>×</button>
+      <img className="msg-lightbox-img" src={src} alt={alt} onError={onError} referrerPolicy="no-referrer" />
+    </div>
+  );
+  return typeof document !== "undefined" && document.body ? createPortal(dialog, document.body) : dialog;
+}
+
 function ImageThumb({ att }: { att: Attachment }) {
   const { src, failed } = useAttachmentBlobUrl(att.url);
   const [imageFailed, setImageFailed] = useState(false);
+  const [open, setOpen] = useState(false);
   useEffect(() => setImageFailed(false), [att.url]);
   if (failed || imageFailed) return <FileLink att={att} />;
   if (src === null) {
     return <span className="msg-attachment-loading t-mono">{att.filename}…</span>;
   }
   return (
-    <a href={src} target="_blank" rel="noreferrer" className="msg-attachment-img" title={att.filename}>
-      <img src={src} alt={att.filename} loading="lazy" onError={() => setImageFailed(true)} />
-    </a>
+    <>
+      <a
+        href={src}
+        target="_blank"
+        rel="noreferrer"
+        className="msg-attachment-img"
+        title={att.filename}
+        onClick={(event) => {
+          // 修饰键点击仍然交给浏览器（新标签/新窗口），普通点击在站内看大图。
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          setOpen(true);
+        }}
+      >
+        <img src={src} alt={att.filename} loading="lazy" referrerPolicy="no-referrer" onError={() => setImageFailed(true)} />
+      </a>
+      {open && <ImageLightbox src={src} alt={att.filename} onClose={() => setOpen(false)} onError={() => setImageFailed(true)} />}
+    </>
   );
 }
 

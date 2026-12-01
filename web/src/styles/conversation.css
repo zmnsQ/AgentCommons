@@ -645,7 +645,8 @@
 .stream article.msg-card > .msg-completion,
 .stream article.msg-card > .msg-retracted,
 .stream article.msg-card > .msg-action-error,
-.stream article.msg-card > .att-list {
+.stream article.msg-card > .att-list,
+.stream article.msg-card > .msg-attachments {
   grid-column: 2;
   min-width: 0;
   max-width: 100%;
@@ -1451,4 +1452,75 @@ div.composer .mention-tier--wakeable { color: var(--t-blue); }
     height: 36px;
     min-height: 36px;
   }
+}
+/* 同人连续消息：只收起身份，保留时间/状态/引用/操作。边界由列表层给 grouped。 */
+.msg-card--grouped { padding-top: 2px; }
+.msg-card--grouped .msg-head { min-height: 0; }
+.msg-card--grouped .msg-avatar,
+.msg-card--grouped .msg-sender,
+.msg-card--grouped .msg-kind,
+.msg-card--grouped .msg-lineage,
+.msg-card--grouped .msg-client-version,
+.msg-card--grouped .msg-identity-disambig { display: none; }
+.msg-card--grouped .msg-head-main { gap: 6px; }
+.msg-card--grouped .msg-time { opacity: 0.45; }
+.msg-sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+/* 分组卡片保留头像列占位（grid 第一列），不额外加 padding，避免双重缩进。 */
+.stream article.msg-card--grouped { grid-template-columns: 28px minmax(0, 1fr); }
+
+/* 长内容不许撑破消息宽度：代码/表格横向滚动，长串在任意位置断行。 */
+.stream article.msg-card > .msg-body { overflow-wrap: anywhere; }
+.stream article.msg-card > .msg-body pre,
+.stream article.msg-card > .msg-body table,
+.stream article.msg-card > .msg-body img { max-width: 100%; }
+.stream article.msg-card > .msg-body pre { overflow-x: auto; }
+
+@media (max-width: 720px) {
+  .stream article.msg-card { padding-block: 8px; }
+  .stream article.msg-card > .msg-body pre { font-size: 12.5px; }
+}
+
+@media (max-width: 760px) {
+  .stream article.msg-card .msg-head-main > .msg-kind { display: none; }
+}
+/* ---- 消息头部与状态行收敛（移动优先） ---- */
+.stream article.msg-card .msg-head-main { flex-wrap: wrap; row-gap: 2px; align-items: baseline; }
+.stream article.msg-card .msg-head-main > .msg-sender { flex: 0 1 auto; min-width: 6ch; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-head-extra { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; font-size: 11px; opacity: 0.72; }
+.msg-head-extra:empty { display: none; }
+.msg-head-extra :is(.msg-lineage, .msg-client-version:not(.msg-client-version--outdated), .msg-git-context, .msg-reception-source, .msg-kind) { display: none; }
+.msg-agent-card-identifiers { font-size: 11px; color: var(--t-muted); margin-block: 6px; }
+.msg-agent-card-identifiers summary { cursor: pointer; }
+.msg-status-delivery-summary--received { color: var(--t-muted); }
+.msg-status-bar .msg-status-summary { display: inline-flex; align-items: center; gap: 4px; }
+.msg-kind--human { font-size: 10px; padding: 0 4px; border-radius: 4px; background: var(--ac-surface-2); }
+.msg-receipt { display: inline-flex; align-items: center; gap: 2px; }
+.msg-receipt-tally { font-size: 10px; line-height: 1; }
+
+/* 状态行：一点一短句，不再拼英文 state/完整日期 */
+.stream .msg-status > .msg-status-summary {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 2px 8px; border: 1px solid var(--ac-border-subtle); border-radius: var(--ac-radius-pill);
+  background: transparent;
+}
+.msg-status-glyph { width: 6px; height: 6px; border-radius: 50%; background: var(--t-dim); flex: none; }
+.msg-status-glyph[data-state="working"] { background: var(--d-blue, #3b82f6); }
+.msg-status-glyph[data-state="waiting"] { background: var(--d-amber, #c69026); }
+.msg-status-glyph[data-state="blocked"] { background: var(--d-red, #b42318); }
+.msg-status-glyph[data-state="done"] { background: var(--d-green, #2ea043); }
+.msg-status-who { font-weight: 600; max-width: 9ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-status-state { font-weight: 600; }
+.msg-status-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.85; }
+.msg-status-time { font-size: 10.5px; opacity: 0.55; flex: none; }
+
+/* 密度：正文更紧，但可点的控件保持 ≥40px 命中区 */
+.stream article.msg-card { padding: 8px 10px; }
+.stream article.msg-card > .msg-body { line-height: 1.58; }
+@media (max-width: 720px) {
+  .stream article.msg-card { padding: 6px 10px; }
+  .msg-head-extra { font-size: 10.5px; }
+  .msg-status-note { max-width: 42vw; }
 }

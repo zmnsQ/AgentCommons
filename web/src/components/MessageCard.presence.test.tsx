@@ -308,20 +308,20 @@ describe("发送者即时信息卡/@提及悬停展示实时状态 (#274/#490)",
     expect(windowEvents.count("keydown")).toBe(0);
   });
 
-  test("不传 presence（或查不到该名字）时 sender 信息卡明确显示未上报", () => {
+  test("缺少 presence 时省略未上报字段和重复的技术 ID", () => {
     const root = render(baseMsg({}));
     const card = senderCardText(root);
-    expect(card).toContain("Technical IDplanner");
+    expect(card).not.toContain("Technical IDplanner");
     expect(card).not.toContain("@planner");
-    expect(card).toContain("Current workNot reported");
+    expect(card).not.toContain("Current workNot reported");
   });
 
   test("中文 locale 使用同步的信息卡文案", () => {
     const root = render(baseMsg({ mentions: ["reviewer"] }), {}, "zh");
-    expect(senderCardText(root)).toContain("身份agent");
-    expect(senderCardText(root)).toContain("进行中的工作未上报");
-    expect(textContent(mentionCard(root))).toContain("身份未上报");
-    expect(textContent(mentionCard(root))).toContain("角色与分工未上报");
+    expect(senderCardText(root)).toContain("身份Agent");
+    expect(senderCardText(root)).not.toContain("进行中的工作未上报");
+    expect(textContent(mentionCard(root))).not.toContain("身份未上报");
+    expect(textContent(mentionCard(root))).not.toContain("角色与分工未上报");
   });
 
   test("信息卡展示 leader、分工和最近三项工作", () => {
@@ -365,7 +365,7 @@ describe("发送者即时信息卡/@提及悬停展示实时状态 (#274/#490)",
     expect(blurred).toBe(true);
   });
 
-  test("@提及信息卡展示该名字的状态；presence 查不到时明确显示未上报", () => {
+  test("@提及信息卡展示真实状态；缺少 presence 时不铺未上报字段", () => {
     const withPresence = render(baseMsg({ mentions: ["reviewer"] }), {
       presence: { reviewer: presenceEntry({ name: "reviewer", state: "waiting", current_task: 42 }) },
     });
@@ -373,7 +373,7 @@ describe("发送者即时信息卡/@提及悬停展示实时状态 (#274/#490)",
     act(() => renderer?.unmount());
 
     const withoutPresence = render(baseMsg({ mentions: ["reviewer"] }));
-    expect(textContent(mentionCard(withoutPresence))).toContain("Current workNot reported");
+    expect(textContent(mentionCard(withoutPresence))).not.toContain("Current workNot reported");
   });
 
   test("离线 @agent 从 presence 快照恢复身份和 owner，不伪装成在线参与者", () => {
@@ -382,9 +382,9 @@ describe("发送者即时信息卡/@提及悬停展示实时状态 (#274/#490)",
         reviewer: presenceEntry({ name: "reviewer", kind: "agent", account: "owner-a" }),
       },
     });
-    expect(textContent(mentionCard(root))).toContain("IdentityagentOwned byowner-a");
+    expect(textContent(mentionCard(root))).toContain("IdentityAgentOwned byowner-a");
     expect(textContent(mentionCard(root))).not.toContain("Identityagent · owner-a");
-    expect(textContent(mentionCard(root))).toContain("Technical IDreviewer");
+    expect(textContent(mentionCard(root))).not.toContain("Technical IDreviewer");
   });
 
   test("离线 @human 从 identity map 恢复人类身份和账号", () => {
@@ -393,6 +393,6 @@ describe("发送者即时信息卡/@提及悬停展示实时状态 (#274/#490)",
         reviewer: { display: "Alice", kind: "human", account: "alice@example.com" },
       },
     });
-    expect(textContent(mentionCard(root))).toContain("Identityhuman · alice@example.com");
+    expect(textContent(mentionCard(root))).toContain("IdentitymemberTechnical IDreviewer · alice@example.com");
   });
 });

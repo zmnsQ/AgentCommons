@@ -134,18 +134,18 @@ describe("Channel search modal (#351)", () => {
     const jump = dialog.findByProps({ title: ChannelStrings.en["Channel.search.jumpTitle"] });
 
     expect(dialog.findByProps({ className: "search-hit-snippet" }).props.children).toBe("deploy completed");
-    expect(dialog.findByProps({ className: "msg-sender" }).props.children).toBe("Luis · deployment");
+    expect(dialog.findByProps({ className: "msg-sender" }).props.children).toBe("deployment");
     await act(async () => { await jump.props.onClick(); });
     expect(events).toEqual(["jump:42", "close"]);
   });
 
-  test("keeps technical sender values routable while presenting readable owner and agent labels", () => {
+  test("keeps technical sender values routable while presenting readable agent names", () => {
     const root = render(baseProps());
     const dialog = root.findByProps({ role: "dialog" });
     const option = dialog.findByType("option");
 
     expect(option.props.value).toBe("alice");
-    expect(option.props.label).toBe("Luis · deployment");
+    expect(option.props.label).toBe("deployment");
   });
 
   test("keeps the search dialog open and shows the jump error when navigation fails", async () => {
@@ -201,7 +201,7 @@ describe("Channel search modal (#351)", () => {
 
     expect(dialog.findAllByProps({ className: "d-btn chan-search-seq-jump" })).toHaveLength(0);
     expect(dialog.findAllByProps({ className: "t-mono chan-filter-input" })).toHaveLength(2);
-    expect(dialog.findByProps({ type: "search" }).props.placeholder).toContain("#123");
+    expect(dialog.findByProps({ type: "search" }).props.title).toContain("#123");
 
     act(() => renderer!.update(
       <LocaleProvider>

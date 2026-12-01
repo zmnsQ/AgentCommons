@@ -243,7 +243,7 @@ describe("entries open the same stream (#1103)", () => {
     expect(liveText).not.toContain("OLD CHANNEL HISTORY LINE");
   });
 
-  test("timeline working card opens the live session for its sender; disabled without a stream", () => {
+  test("timeline working card opens an available stream and omits unavailable entries", () => {
     const opened: string[] = [];
     const statusMsg = {
       type: "status", seq: 9, sender: { name: "builder", kind: "agent" }, kind: "status",
@@ -262,7 +262,7 @@ describe("entries open the same stream (#1103)", () => {
     act(() => entry.props.onClick({ stopPropagation: noop }));
     expect(opened).toEqual(["builder"]);
     act(() => renderer!.update(renderCard(false)));
-    expect(renderer!.root.find((n) => n.type === "button" && n.props["data-live-entry"] === "builder").props.disabled).toBe(true);
+    expect(renderer!.root.findAll((n) => n.type === "button" && n.props["data-live-entry"] === "builder")).toHaveLength(0);
   });
 
   test("presence roster entry opens the same agent's live session", () => {

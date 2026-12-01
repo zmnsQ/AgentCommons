@@ -217,6 +217,7 @@ export function TopicSwitcher({
         title={summary.status ? statusLabel(t, summary.status) : undefined}
         onClick={() => (open ? close() : setOpen(true))}
       >
+        <StudioIcon name="message" size={14} />
         {summary.status !== null && <span className={`topic-status-dot topic-status-dot--${summary.status}`} aria-hidden="true" />}
         <span className="topic-switcher-title">{allTitle}</span>
         {unreadLabel !== "" && (
@@ -283,11 +284,12 @@ export function TopicSwitcher({
               data-scope="all"
               className={`topic-row${isSameScope(scope, ALL_MESSAGES_SCOPE) ? " topic-row--current" : ""}`}
               aria-current={isSameScope(scope, ALL_MESSAGES_SCOPE) ? "true" : undefined}
+              title={t("Topics.allHint")}
               onClick={() => choose(ALL_MESSAGES_SCOPE)}
             >
+              <StudioIcon name="message" size={16} />
               <span className="topic-row-main">
                 <span className="topic-row-title">{t("Topics.all")}</span>
-                <span className="topic-row-hint">{t("Topics.allHint")}</span>
               </span>
             </button>
 
@@ -297,11 +299,12 @@ export function TopicSwitcher({
               data-scope="unassigned"
               className={`topic-row${isSameScope(scope, UNASSIGNED_SCOPE) ? " topic-row--current" : ""}`}
               aria-current={isSameScope(scope, UNASSIGNED_SCOPE) ? "true" : undefined}
+              title={t("Topics.unassignedHint")}
               onClick={() => choose(UNASSIGNED_SCOPE)}
             >
+              <StudioIcon name="folder" size={16} />
               <span className="topic-row-main">
                 <span className="topic-row-title">{t("Topics.unassigned")}</span>
-                <span className="topic-row-hint">{t("Topics.unassignedHint")}</span>
               </span>
               {formatTopicUnread(listing?.unassigned.unread_count ?? 0) !== "" && (
                 <span className="topic-unread">{formatTopicUnread(listing?.unassigned.unread_count ?? 0)}</span>
@@ -321,12 +324,11 @@ export function TopicSwitcher({
                     aria-current={selected ? "true" : undefined}
                     onClick={() => choose({ kind: "topic", id: topic.id })}
                   >
-                    <span className={`topic-status-dot topic-status-dot--${topic.status}`} aria-hidden="true" />
+                    <span className={`topic-status-dot topic-status-dot--${topic.status}`} role="img" aria-label={statusLabel(t, topic.status)} title={statusLabel(t, topic.status)} />
                     <span className="topic-row-main">
                       <span className="topic-row-title">{label}</span>
                       <span className="topic-row-meta">
-                        {statusLabel(t, topic.status)} · {t("Topics.countMessages", { n: topic.message_count })}
-                        {topic.summary_stale ? ` · ${t("Topics.summaryStale")}` : ""}
+                        {topic.status !== "active" ? `${statusLabel(t, topic.status)} · ` : ""}{t("Topics.countMessages", { n: topic.message_count })}
                       </span>
                     </span>
                     {formatTopicUnread(topic.unread_count) !== "" && (

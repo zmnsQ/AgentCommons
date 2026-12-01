@@ -4,11 +4,12 @@ import { StudioIcon, type StudioIconName } from "./StudioIcon";
 //   · 已读/未读 = 逐帧流式在读的身份(人类 + serve/watch --follow 的 agent)，靠 read_cursor
 //   · @ 提及送达 = 事件驱动 agent(webhook/watch --once)的唤醒回执——它们不逐条读频道，只被 @ 唤醒
 // 不把事件驱动 agent 混进「已读」假装它逐条读了。
-import type { DirectedDeliveryState, PublicDirectedDelivery } from "@agentparty/shared";
+import type { DirectedDeliveryState, PublicDirectedDelivery, MsgFrame } from "@agentparty/shared";
 import { wakeKindLabel } from "../lib/wakeKindLabel";
 import { useMemo, useState } from "react";
 import { useT } from "../i18n/useT";
 import "../i18n/strings/WakeReceipt";
+import "../i18n/strings/MessageCard";
 import type { ReadEntry } from "../lib/readList";
 import { fmtTime } from "../lib/time";
 import type { MentionReceipt, ReceiptState } from "../lib/wakeReceipt";
@@ -50,6 +51,7 @@ interface Props {
   deliveries?: PublicDirectedDelivery[];
   /** 帧上的 inbox_receipts 原始字段（#1130）；宽容解析，缺省/旧服务端 = 不渲染任何新内容。 */
   inboxReceipts?: unknown;
+  acknowledgements?: MsgFrame["receipts"];
   onOpenAgentDetail?: (name: string) => void;
   canOpenAgentDetail?: (name: string) => boolean;
 }
@@ -65,6 +67,7 @@ export function MessageStatus({
   display,
   deliveries = [],
   inboxReceipts,
+  acknowledgements = [],
   onOpenAgentDetail,
   canOpenAgentDetail,
 }: Props) {
@@ -74,6 +77,7 @@ export function MessageStatus({
   const deliveryTargets = useMemo(() => new Set(deliveries.map((delivery) => delivery.target_name)), [deliveries]);
   // v1 directed delivery is authoritative. Keep legacy wake receipts only for targets without a durable delivery row.
   const visibleReceipts = receipts.filter((receipt) => !deliveryTargets.has(receipt.name));
+  const acknowledgedNames = new Set(acknowledgements.map(receipt => receipt.by.name));
   // #1130：目标已回复（可靠投递 replied / 旧回执 replied）⇒ 它的收件箱回执只剩历史意义。
   const inboxRows = useMemo(() => {
     const replied = new Set<string>();
@@ -81,8 +85,8 @@ export function MessageStatus({
     for (const receipt of receipts) if (receipt.state === "replied") replied.add(receipt.name);
     return inboxReceiptRows(inboxReceipts, replied);
   }, [inboxReceipts, deliveries, receipts]);
-  const inboxCounts = inboxReceiptCounts(inboxRows);
-  const hasDetails = hasRead || visibleReceipts.length > 0 || deliveries.length > 0 || inboxRows.length > 0;
+  const inboxCounts = inboxReceiptCounts(inboxRows.filter(row => !acknowledgedNames.has(row.target)));
+  const hasDetails = hasRead || visibleReceipts.length > 0 || deliveries.length > 0 || inboxRows.length > 0 || acknowledgements.length > 0;
   if (!hasDetails) return null;
 
   // pending_wake 的 detail 是唤醒方式（serve/watch…），给用户看要过一遍人话；其余状态的 detail 是 #seq / HTTP 码，原样。
@@ -119,8 +123,8 @@ export function MessageStatus({
     ].filter((part): part is string => part !== null).join("\n");
   const deliverySummary = (() => {
     const failed =
-      deliveries.filter((delivery) => delivery.state === "failed").length +
-      visibleReceipts.filter((receipt) => receipt.state === "wake_failed").length;
+      deliveries.filter((delivery) => delivery.state === "failed" && (delivery.undelivered !== true || !acknowledgedNames.has(delivery.target_name))).length +
+      visibleReceipts.filter((receipt) => receipt.state === "wake_failed" && !acknowledgedNames.has(receipt.name)).length;
     if (failed > 0) return { text: t("WakeReceipt.delivery.summary.failed", { n: failed }), tone: "attention" };
     // #1130：收件箱证明「没送达」/「还扣着」时，摘要行直接说出来——发信人不展开也看得见。
     // 排在「处理中 / 待送达」之前：那两句会让人以为消息已经在对方手里。
@@ -143,6 +147,7 @@ export function MessageStatus({
       deliveries.filter((delivery) => delivery.state === "replied").length +
       visibleReceipts.filter((receipt) => receipt.state === "replied").length;
     if (replied > 0) return { text: t("WakeReceipt.delivery.summary.replied", { n: replied }), tone: "complete" };
+    if (acknowledgements.length > 0) return { text: t("MessageCard.receipt.count", { n: acknowledgedNames.size }), tone: "received" };
     const pending = deliveries.length + visibleReceipts.length;
     return pending > 0
       ? { text: t("WakeReceipt.delivery.summary.pending", { n: pending }), tone: "pending" }
@@ -160,6 +165,7 @@ export function MessageStatus({
             aria-label={t(open ? "WakeReceipt.details.collapse" : "WakeReceipt.details.expand")}
             onClick={() => setOpen((v) => !v)}
           >
+            {acknowledgements.length > 0 && <StudioIcon name="receipt" size={13} />}
             {hasRead ? (
               <>
                 <span className={"msg-status-read" + (readers.length === 0 ? " msg-status-read--zero" : "")}>
@@ -189,6 +195,20 @@ export function MessageStatus({
       </div>
       {open && hasDetails && (
         <div className="msg-status-pop" role="group">
+          {acknowledgements.length > 0 && (
+            <section className="msg-status-group" data-acknowledgements="">
+              <h4 className="msg-status-group-head">{t("MessageCard.receipt.count", { n: acknowledgedNames.size })}</h4>
+              <ul className="msg-status-names">
+                {acknowledgements.map(receipt => (
+                  <li key={receipt.by.name} className="msg-status-name">
+                    {t(`MessageCard.receipt.reason.${receipt.reason}`, { name: display(receipt.by.name) })}
+                    {receipt.note ? ` — ${receipt.note}` : ""}
+                  </li>
+                ))}
+              </ul>
+              <p className="msg-status-note">{t("MessageCard.receipt.hint")}</p>
+            </section>
+          )}
           {hasRead && (
             <section className="msg-status-group">
               <h4 className="msg-status-group-head">{t("WakeReceipt.read.readSection", { n: readers.length })}</h4>

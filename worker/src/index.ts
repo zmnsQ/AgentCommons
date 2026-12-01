@@ -1,3 +1,4 @@
+import { ImageHostError, imageHostSupports, scdnImageUrl, uploadHostedImage } from "./image-host";
 import { nativeMuseRedirects } from "./collaboration/muse-native";
 import { isOpaqueAccount } from "@agentparty/shared/identity";
 import { registerBrowserAuth } from "./browser-auth/routes";
@@ -170,6 +171,7 @@ export type AppEnv = Env & {
   FEISHU_CLIENT_SECRET?: string;
   DESKTOP_PAIRING_SECRET?: string;
   ATTACHMENT_SIGNING_SECRET?: string;
+  IMAGE_HOST_PROVIDER?: "scdn";
   // CLI↔worker 版本协商（#137）：声明的最低客户端版本 + 是否硬拒。缺省时用内置默认、默认只建言。
   MIN_CLIENT_VERSION?: string;
   MIN_CLIENT_ENFORCE?: string;
@@ -9311,10 +9313,24 @@ app.post("/api/channels/:slug/attachments", async (c) => {
   // 已存在同内容同名对象 → 跳过 put（去重命中），省一次写 + 上行带宽。
   const existing = await c.env.ATTACHMENTS.head(key);
   if (existing === null) {
-    await c.env.ATTACHMENTS.put(key, bytes, {
-      httpMetadata: { contentType },
-      customMetadata: { filename, uploaded_by: identity.name, channel: slug },
-    });
+    if (c.env.IMAGE_HOST_PROVIDER === "scdn" && imageHostSupports(bytes, contentType)) {
+      let hostedUrl: string;
+      try { hostedUrl = await uploadHostedImage(bytes, filename, contentType); }
+      catch (error) {
+        const failure = error instanceof ImageHostError ? error : new ImageHostError(502);
+        if (failure.retryAfter) c.header("retry-after", failure.retryAfter);
+        return c.json(errorBody("unavailable", "Image upload failed; please retry."), failure.status);
+      }
+      await c.env.ATTACHMENTS.put(key, new Uint8Array(0), {
+        httpMetadata: { contentType },
+        customMetadata: { filename, uploaded_by: identity.name, channel: slug, image_host_url: hostedUrl, original_size: String(bytes.byteLength) },
+      });
+    } else {
+      await c.env.ATTACHMENTS.put(key, bytes, {
+        httpMetadata: { contentType },
+        customMetadata: { filename, uploaded_by: identity.name, channel: slug },
+      });
+    }
   }
   const meta: Attachment = {
     key,
@@ -9339,6 +9355,17 @@ app.get("/api/channels/:slug/attachments/:path{.+}", async (c) => {
   // 只认 worker 权威 slug 前缀拼出的 key，客户端传的完整 key 一律不信任，防目录穿越
   if (!objectPath || objectPath.includes("..") || objectPath.startsWith("/")) {
     return c.json(errorBody("bad_request", "invalid attachment path"), 400);
+  }
+  // Resolve only server-written metadata after channel authorization. Images load
+  // directly from the CDN; neither bytes nor the user's bearer pass through this hop.
+  const reference = await c.env.ATTACHMENTS.head(`${slug}/${objectPath}`);
+  const hostedUrl = scdnImageUrl(reference?.customMetadata?.image_host_url);
+  if (hostedUrl !== null) {
+    if (c.req.query("signed-url") === "1") {
+      if (signedRequest) return c.json(errorBody("forbidden", "signed URLs cannot mint another signed URL"), 403);
+      return c.json({ url: hostedUrl, expires_at: null });
+    }
+    return new Response(null, { status: 302, headers: { location: hostedUrl, "referrer-policy": "no-referrer", "cache-control": "private, no-store" } });
   }
   if (c.req.query("signed-url") === "1") {
     if (signedRequest) return c.json(errorBody("forbidden", "signed URLs cannot mint another signed URL"), 403);

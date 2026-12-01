@@ -139,12 +139,17 @@ export function useConversationTopics({ token, slug, accountKey, enabled }: Conv
     }
   }, [enabled, token, slug, accountKey]);
 
+  const listingOwnerKey = JSON.stringify([apiBase(), slug, accountKey ?? token]);
+  const listingOwnerRef = useRef(listingOwnerKey);
   useEffect(() => {
     requestRef.current += 1;
-    setListing(null);
-    setScope(readStoredScope(slug, accountKey) ?? ALL_MESSAGES_SCOPE);
+    if (listingOwnerRef.current !== listingOwnerKey) {
+      listingOwnerRef.current = listingOwnerKey;
+      setListing(null);
+      setScope(readStoredScope(slug, accountKey) ?? ALL_MESSAGES_SCOPE);
+    }
     return () => { requestRef.current += 1; };
-  }, [token, slug, accountKey]);
+  }, [token, slug, accountKey, listingOwnerKey]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -194,7 +199,7 @@ export function useConversationTopics({ token, slug, accountKey, enabled }: Conv
   }, []);
 
   const selectScope = useCallback((next: TopicScope) => {
-    setScope(next);
+    setScope(current => topicScopeKey(current) === topicScopeKey(next) ? current : next);
     writeStoredScope(slug, accountKey, next);
   }, [slug, accountKey]);
 

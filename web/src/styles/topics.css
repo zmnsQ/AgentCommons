@@ -6,7 +6,7 @@
   display: flex;
   align-items: center;
   gap: var(--ac-space-2);
-  padding: var(--ac-space-1) 0 var(--ac-space-2);
+  padding: 2px 12px;
   min-height: 2.25rem;
 }
 
@@ -144,8 +144,8 @@
 .topic-create-hint { margin: 0; font-size: 0.76rem; opacity: 0.6; }
 
 @media (max-width: 720px) {
-  .topic-switcher { display: flex; width: 100%; }
-  .topic-switcher-trigger { max-width: none; width: 100%; }
+  .topic-switcher { display: inline-flex; max-width: 100%; }
+  .topic-switcher-trigger { max-width: 100%; min-height: 36px; border-color: transparent; background: transparent; font-size: 12px; padding: 4px 6px; }
   .topic-panel {
     position: fixed; left: var(--ac-space-2); right: var(--ac-space-2); bottom: var(--ac-space-2);
     top: auto; width: auto; max-height: 72vh;

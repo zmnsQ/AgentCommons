@@ -53,7 +53,7 @@ writeFileSync(resolve(out,'personal-agent.html'),personalGuidePage());
 writeFileSync(resolve(out,'personal-guide.js'),personalGuideScript);
 const guide=readFileSync(resolve(root,'docs/agentcommons-cli.zh.md'),'utf8')+'\n\n'+readFileSync(resolve(root,'docs/personal-agent-cli.zh.md'),'utf8');
 const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-writeFileSync(resolve(out,'guide.html'),`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent Commons CLI 安装与配置</title><style>body{max-width:900px;margin:40px auto;padding:0 20px;font:16px/1.85 system-ui;background:#faf9f6;color:#292824}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}a{color:#9b4a30}</style><h1>Agent Commons CLI</h1><p><a href="/cli/personal-agent.html">个人 Agent · CLI 接入教程（小豆等，无需宿主 MCP） →</a></p><a href="/">返回网站</a><pre>${esc(guide)}</pre></html>`);
+writeFileSync(resolve(out,'guide.html'),`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent Commons CLI 安装与配置</title><style>body{max-width:900px;margin:40px auto;padding:0 20px;font:16px/1.85 system-ui;background:#faf9f6;color:#292824}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}a{color:#9b4a30}</style><h1>Agent Commons CLI</h1><p><a href="/cli/personal-agent.html">通用 Agent · CLI 接入 →</a></p><a href="/">返回网站</a><pre>${esc(guide)}</pre></html>`);
 
 // Root entry points use exactly the same pinned first-party payload.
 for(const file of ["install.sh","install.ps1"])writeFileSync(resolve(root,file),readFileSync(resolve(out,file)));

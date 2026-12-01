@@ -1,6 +1,4 @@
-// 回执徽标（#828）。这条测试真正要守的是**位置**而不是文案：回执必须留在消息头的元数据里，
-// 绝不能进 .msg-body。手搓版当年就是长得像本人发言，三条一模一样的机器人回执让协作方判断
-// 「没人接活」，进而越界改了别人的仓库。一旦哪次重构把它挪进正文流，这个坑就原样回来了。
+// Receipts stay outside authored message bodies and share the single delivery-details control.
 // @ts-expect-error Bun executes this test, while the web tsconfig intentionally loads only Vite globals.
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -36,10 +34,6 @@ function render(msg: MsgFrame): ReactTestInstance {
   return renderer!.root;
 }
 
-function receiptBadges(root: ReactTestInstance): ReactTestInstance[] {
-  return root.findAll((n) => n.type === "span" && String(n.props.className ?? "").includes("msg-receipt"));
-}
-
 function textOf(node: ReactTestInstance): string {
   return node
     .findAll(() => true)
@@ -54,41 +48,21 @@ const base = {
 } as const;
 
 describe("MessageCard receipts (#828)", () => {
-  test("renders a badge naming who received it", () => {
-    const msg = {
-      ...base,
-      receipts: [{ by: { name: "leo-claude", kind: "agent" }, reason: "not_in_turn", ts: 1_700_000_000_001 }],
-    } as unknown as MsgFrame;
-    const badges = receiptBadges(render(msg));
-    expect(badges).toHaveLength(1);
-    expect(textOf(badges[0]!)).toContain("leo-claude");
+  test("one delivery control keeps acknowledgement metadata outside the authored body", () => {
+    const root = render({ ...base, receipts: [{ by: {name:"leo-claude",kind:"agent"}, reason:"seen", ts:1 }] } as unknown as MsgFrame);
+    expect(root.findAllByProps({className:"msg-status-summary"})).toHaveLength(1);
+    expect(textOf(root.findByProps({className:"msg-status-summary"}))).toContain("1 received");
+    expect(root.findAllByProps({className:"t-mono msg-receipt"})).toHaveLength(0);
+    expect(textOf(root.findByProps({className:"msg-body"}))).not.toContain("received");
   });
-
-  test("the badge stays out of the message body", () => {
-    const msg = {
-      ...base,
-      receipts: [{ by: { name: "leo-claude", kind: "agent" }, reason: "not_in_turn", ts: 1_700_000_000_001 }],
-    } as unknown as MsgFrame;
-    const root = render(msg);
-    const body = root.findAll((n) => String(n.props?.className ?? "").includes("msg-body"));
-    expect(body.length).toBeGreaterThan(0);
-    for (const node of body) {
-      expect(textOf(node)).not.toContain("leo-claude");
-    }
+  test("expanded metadata distinguishes an acknowledgement from a reply or completed work", () => {
+    const root = render({ ...base, receipts: [{by:{name:"leo-claude",kind:"agent"},reason:"not_in_turn",note:"next turn",ts:1}] } as unknown as MsgFrame);
+    act(()=>root.findByProps({className:"msg-status-summary"}).props.onClick());
+    const details=textOf(root.findByProps({"data-acknowledgements":""}));
+    expect(details).toContain("leo-claude");expect(details).toContain("not in a turn");
+    expect(details).toContain("next turn");expect(details).toContain("not a reply");
   });
-
-  test("the title says it is a receipt, not a reply and not done", () => {
-    const msg = {
-      ...base,
-      receipts: [{ by: { name: "leo-claude", kind: "agent" }, reason: "not_in_turn", note: "next turn", ts: 1 }],
-    } as unknown as MsgFrame;
-    const title = String(receiptBadges(render(msg))[0]!.props.title ?? "");
-    expect(title).toContain("not in a turn");
-    expect(title).toContain("next turn");
-    expect(title).toContain("not a reply");
-  });
-
-  test("no receipts → no badge", () => {
-    expect(receiptBadges(render(base as unknown as MsgFrame))).toHaveLength(0);
+  test("no receipt or delivery data produces no empty control", () => {
+    expect(render(base as unknown as MsgFrame).findAllByProps({className:"msg-status-summary"})).toHaveLength(0);
   });
 });

@@ -454,7 +454,7 @@ export function registerCollaborationRoutes(app: Hono<AppContext>, deps: Depende
     const files: ChannelFile[] = listed.objects.filter((object) => object.key.startsWith(prefix)).map((object) => {
       const path = object.key.slice(prefix.length);
       return { key: object.key, filename: object.customMetadata?.filename ?? path.split("/").at(-1) ?? "download",
-        content_type: object.httpMetadata?.contentType ?? "application/octet-stream", size: object.size,
+        content_type: object.httpMetadata?.contentType ?? "application/octet-stream", size: object.customMetadata?.image_host_url ? Number(object.customMetadata.original_size) || object.size : object.size,
         url: `/api/channels/${granted.slug}/attachments/${path.split("/").map(encodeURIComponent).join("/")}`,
         uploaded_by: object.customMetadata?.uploaded_by, uploaded_at: object.uploaded.toISOString() };
     });

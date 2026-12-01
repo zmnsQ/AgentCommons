@@ -796,3 +796,24 @@ test("late REST and message_update snapshots cannot roll back a newer edit or re
  const next=channelReducer(current,{type:"frame",frame:{type:"message_update",message:msgFrame(6,"new revision",{rev_seq:13,edited:true})}});
  expect(next.messages).toHaveLength(1);expect(next.messages[0]?.body).toBe("new revision");
 });
+
+
+describe("background history refresh", () => {
+  test("merges a page without losing loaded history or newer live edits", () => {
+    const old = msgFrame(1, "older history");
+    const edited = msgFrame(50, "live edit", {rev_seq: 8, edited: true});
+    const live = msgFrame(52, "arrived during fetch");
+    const state = {...initialChannelState, messages: [old, edited, live]};
+    const refreshed = channelReducer(state, {type: "history_page", messages: [
+      msgFrame(50, "stale snapshot", {rev_seq: 7, edited: true}), msgFrame(51, "missed while offline"),
+    ]});
+    expect(refreshed.messages.map(m => m.seq)).toEqual([1, 50, 51, 52]);
+    expect(refreshed.messages[1]).toBe(edited);
+    expect(refreshed.messages[0]).toBe(old);
+  });
+  test("an empty refresh keeps the visible window; only a scope change clears it", () => {
+    const state = {...initialChannelState, messages: [msgFrame(1, "keep visible")]};
+    expect(channelReducer(state, {type: "history_page", messages: []})).toBe(state);
+    expect(channelReducer(state, {type: "topic_reset"}).messages).toEqual([]);
+  });
+});

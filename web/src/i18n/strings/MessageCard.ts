@@ -2,6 +2,14 @@ import { registerDict, type LocaleDict } from "../dict";
 
 export const MessageCardStrings: LocaleDict = {
   en: {
+    "MessageCard.task.created": "Task created",
+    "MessageCard.task.blocked": "Task blocked",
+    "MessageCard.task.updated": "Task updated",
+    "MessageCard.state.working": "working",
+    "MessageCard.state.waiting": "waiting",
+    "MessageCard.state.blocked": "blocked",
+    "MessageCard.state.done": "done",
+    "MessageCard.system": "system",
     "MessageCard.badge.edited": "edited",
     "MessageCard.badge.retracted": "retracted",
     "MessageCard.retracted": "message retracted",
@@ -37,6 +45,8 @@ export const MessageCardStrings: LocaleDict = {
       "Answered by the always-on auto-reply process for message #{seq}; there was no earlier session to resume.",
     // 回执（#828）：徽标文案。它表达的是「收到了」，绝不能读成「处理完了」——手搓版当年就是被读成了
     // 本人表态，所以 title 里明写 not a reply。
+    "MessageCard.kind.human": "member",
+    "MessageCard.receipt.count": "{n} received",
     "MessageCard.receipt": "received by {names}",
     "MessageCard.receipt.reason.not_in_turn": "{name} received this but is not in a turn right now",
     "MessageCard.receipt.reason.queued": "{name} has this queued and is busy",
@@ -55,6 +65,14 @@ export const MessageCardStrings: LocaleDict = {
     "MessageCard.agentCard.noRecent": "No recent work in the loaded channel history",
   },
   zh: {
+    "MessageCard.task.created": "任务已创建",
+    "MessageCard.task.blocked": "任务受阻",
+    "MessageCard.task.updated": "任务已更新",
+    "MessageCard.state.working": "处理中",
+    "MessageCard.state.waiting": "等待中",
+    "MessageCard.state.blocked": "受阻",
+    "MessageCard.state.done": "已完成",
+    "MessageCard.system": "系统",
     "MessageCard.badge.edited": "已编辑",
     "MessageCard.badge.retracted": "已撤回",
     "MessageCard.retracted": "消息已撤回",
@@ -88,6 +106,8 @@ export const MessageCardStrings: LocaleDict = {
       "由本频道独立的自动接待会话回复，不继承 owner 当前打开的会话；该会话为消息 #{seq} 续接。",
     "MessageCard.receptionReply.unavailable":
       "由常驻的自动接待进程为消息 #{seq} 回复；没有可续接的先前会话。",
+    "MessageCard.kind.human": "成员",
+    "MessageCard.receipt.count": "{n} 已收到",
     "MessageCard.receipt": "{names} 已收到",
     "MessageCard.receipt.reason.not_in_turn": "{name} 收到了，但当前不在轮次里",
     "MessageCard.receipt.reason.queued": "{name} 已排进队列，正忙",

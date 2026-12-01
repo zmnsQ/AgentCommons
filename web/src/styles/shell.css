@@ -910,17 +910,28 @@
   background: var(--t-bg);
 }
 
-/* ---- Handle Setup Floating Banner ---- */
+/* Optional profile reminder stays in flow, never over the mobile conversation header. */
 .app > .handle-banner {
-  position: fixed;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 90;
-  width: min(640px, calc(100vw - 24px));
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+  flex: none;
+  margin: 0;
+  padding: 0 12px;
+  width: 100%;
+  border-radius: 0;
   justify-content: space-between;
-  box-shadow: var(--ac-shadow-popover);
+  box-shadow: none;
+  background: var(--ac-surface-1);
+  color: var(--t-dim);
+  border: 0;
+  border-bottom: 1px solid var(--ac-border-subtle);
 }
+.app > .handle-banner .handle-banner-actions { width: 100%; justify-content: space-between; }
+.app > .handle-banner .d-btn { min-height: 36px; padding: 4px 8px; border: 0; background: transparent; box-shadow: none; font-size: 12px; }
+.handle-banner-open { display: inline-flex; align-items: center; gap: 7px; }
+.handle-banner-open > span { color: var(--t-accent); font-size: 16px; }
 
 /* ---- Mobile Navigation Drawer & Bar ---- */
 .mobile-groupbar {

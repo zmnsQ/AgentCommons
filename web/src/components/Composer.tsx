@@ -645,6 +645,8 @@ export function Composer({
                     e.target.value = "";
                   }}
                 />
+                {/* 图片会上传成公开直链：入口处一句话说明，不做二次确认。 */}
+                <span className="composer-image-hint">{t("Composer.imageHint")}</span>
                 <button
                   type="button"
                   className="d-btn composer-attach"

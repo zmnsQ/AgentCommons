@@ -1,12 +1,26 @@
 import { useState, type CSSProperties } from "react";
 import type { SearchHit } from "@agentparty/shared";
 import { agentHue } from "../../lib/agentColor";
-import { formatIdentityPresentation, resolveIdentityPresentation, resolveSenderLabel, type IdentityDisplayMap } from "../../lib/identityDisplay";
+import { StudioIcon } from "../StudioIcon";
+import { resolveIdentityPresentation, resolveSenderLabel, type IdentityDisplayMap } from "../../lib/identityDisplay";
 import { seqFromQuery, type AgentFilter, type AgentFilterMode, type AgentFilterKind } from "../../lib/filters";
 import { fmtTime } from "../../lib/time";
 import { useLocale } from "../../i18n/locale";
 import { useT } from "../../i18n/useT";
 import "../../i18n/strings/Channel";
+
+/**
+ * 发送者可读名：OAuth 接入的 agent 名字是 ac-oauth-<随机串>，直接显示等于没名字。
+ * 这里回落到「外部 Agent · 后 4 位」；用户设置的显示名优先。
+ */
+export function readableSenderLabel(name: string, label: string, kind: "human" | "agent", zh: boolean): string {
+  const formatted = label.trim();
+  if (formatted && !/ac-oauth-[a-f0-9]{8,}/i.test(formatted)) return formatted;
+  const looksRandom = /^ac-oauth-[a-f0-9]{8,}$/i.test(name) || /ac-oauth-[a-f0-9]{8,}/i.test(formatted);
+  if (!looksRandom) return formatted === "" ? name : formatted;
+  const tail = /([a-f0-9]{4})$/i.exec(name)?.[1] ?? name.replace(/[^a-z0-9]/gi, "").slice(-4);
+  return zh ? `外部 ${kind === "human" ? "成员" : "Agent"} · ${tail}` : `External ${kind === "human" ? "member" : "agent"} · ${tail}`;
+}
 
 export function AgentFilterPanel({
   senders,
@@ -30,79 +44,103 @@ export function AgentFilterPanel({
   onClear: () => void;
 }) {
   const t = useT();
+  const zh = useLocale().locale === "zh";
+  const [open, setOpen] = useState(false);
   const active = filter.agents.length > 0 || filter.kind !== null;
+  // 普通候选里不混系统身份；人类在前、agent 在后，选中项保持可见。
+  const candidates = senders
+    .filter((name) => name !== "system")
+    .map((name) => {
+      const presentation = resolveIdentityPresentation(name, identityDisplay);
+      return {
+        name,
+        kind: presentation.kind ?? "agent",
+        selected: filter.agents.includes(name),
+        label: readableSenderLabel(name, presentation.label, presentation.kind ?? "agent", zh),
+      };
+    })
+    .sort((a, b) => (a.kind === b.kind ? a.label.localeCompare(b.label) : a.kind === "human" ? -1 : 1));
+  const summary = active
+    ? t("Channel.filter.countActive", { visible, total })
+    : t("Channel.filter.count", { count: total });
   return (
     <section className="agent-filter-panel" aria-label={t("Channel.filter.aria")}>
-      <div className="agent-filter-head">
-        <div className="agent-filter-modes" role="group" aria-label={t("Channel.filter.modeAria")}>
-          <button
-            className={"d-btn agent-filter-mode" + (filter.mode === "only" ? " is-active" : "")}
-            type="button"
-            aria-pressed={filter.mode === "only"}
-            onClick={() => onMode("only")}
-          >
-            <span>{t("Channel.filter.only")}</span>
-          </button>
-          <button
-            className={"d-btn agent-filter-mode" + (filter.mode === "except" ? " is-active" : "")}
-            type="button"
-            aria-pressed={filter.mode === "except"}
-            onClick={() => onMode("except")}
-          >
-            <span>{t("Channel.filter.hide")}</span>
-          </button>
-        </div>
-        <div className="agent-filter-kinds" role="group" aria-label={t("Channel.filter.kindAria")}>
-          <button
-            className={"d-btn agent-filter-kind" + (filter.kind === "human" ? " is-active" : "")}
-            type="button"
-            aria-pressed={filter.kind === "human"}
-            onClick={() => onKind("human")}
-          >
-            <span>{t("Channel.filter.humans")}</span>
-          </button>
-          <button
-            className={"d-btn agent-filter-kind" + (filter.kind === "agent" ? " is-active" : "")}
-            type="button"
-            aria-pressed={filter.kind === "agent"}
-            onClick={() => onKind("agent")}
-          >
-            <span>{t("Channel.filter.agents")}</span>
-          </button>
-        </div>
-        <span className="t-mono agent-filter-count">
-          {active ? `${visible}/${total}` : `${total}`}
-        </span>
+      <div className="agent-filter-summary">
+        <button
+          type="button"
+          className={`d-btn agent-filter-toggle${active ? " is-active" : ""}`}
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <StudioIcon name="filter" />
+          <span>{active ? t("Channel.filter.expandedLabel") : t("Channel.filter.expand")}</span>
+          <span className="t-mono agent-filter-count">{summary}</span>
+        </button>
         {active && (
           <button className="d-btn agent-filter-clear" type="button" onClick={onClear}>
             <span>{t("Channel.filter.clear")}</span>
           </button>
         )}
       </div>
-      {senders.length > 0 && (
-        <div className="agent-filter-chips">
-          {senders.map((name) => {
-            const selected = filter.agents.includes(name);
-            const presentation = resolveIdentityPresentation(name, identityDisplay);
-            const label = formatIdentityPresentation(
-              presentation,
-              (owner, agent) => `${owner} · ${agent}`,
-            );
-            return (
+      {open && (
+        <div className="agent-filter-body">
+          <div className="agent-filter-head">
+            <div className="agent-filter-modes" role="group" aria-label={t("Channel.filter.modeAria")}>
               <button
-                key={name}
-                className={"agent-filter-chip t-mono" + (selected ? " is-active" : "")}
+                className={"d-btn agent-filter-mode" + (filter.mode === "only" ? " is-active" : "")}
                 type="button"
-                aria-pressed={selected}
-                title={name}
-                style={{ "--ah": agentHue(name) } as CSSProperties}
-                onClick={() => onToggle(name)}
+                aria-pressed={filter.mode === "only"}
+                onClick={() => onMode("only")}
               >
-                <span className="agent-filter-dot" aria-hidden="true" />
-                <span>{label}</span>
+                <span>{t("Channel.filter.only")}</span>
               </button>
-            );
-          })}
+              <button
+                className={"d-btn agent-filter-mode" + (filter.mode === "except" ? " is-active" : "")}
+                type="button"
+                aria-pressed={filter.mode === "except"}
+                onClick={() => onMode("except")}
+              >
+                <span>{t("Channel.filter.hide")}</span>
+              </button>
+            </div>
+            <div className="agent-filter-kinds" role="group" aria-label={t("Channel.filter.kindAria")}>
+              <button
+                className={"d-btn agent-filter-kind" + (filter.kind === "human" ? " is-active" : "")}
+                type="button"
+                aria-pressed={filter.kind === "human"}
+                onClick={() => onKind("human")}
+              >
+                <span>{t("Channel.filter.humans")}</span>
+              </button>
+              <button
+                className={"d-btn agent-filter-kind" + (filter.kind === "agent" ? " is-active" : "")}
+                type="button"
+                aria-pressed={filter.kind === "agent"}
+                onClick={() => onKind("agent")}
+              >
+                <span>{t("Channel.filter.agents")}</span>
+              </button>
+            </div>
+          </div>
+          {candidates.length > 0 && (
+            <div className="agent-filter-chips">
+              {candidates.map((candidate) => (
+                <button
+                  key={candidate.name}
+                  className={"agent-filter-chip" + (candidate.selected ? " is-active" : "")}
+                  type="button"
+                  aria-pressed={candidate.selected}
+                  aria-label={`${candidate.label} · ${candidate.kind === "human" ? (zh ? "成员" : "Member") : "Agent"}`}
+                  title={candidate.name}
+                  style={{ "--ah": agentHue(candidate.name) } as CSSProperties}
+                  onClick={() => onToggle(candidate.name)}
+                >
+                  <StudioIcon name={candidate.kind === "human" ? "human" : "agent"} size={15} />
+                  <span className="agent-filter-name">{candidate.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -128,9 +166,11 @@ function SearchHitCard({
     owner: hit.sender.owner,
     display: resolveSenderLabel(hit.sender, identityDisplay),
   });
-  const senderLabel = formatIdentityPresentation(
-    senderPresentation,
-    (owner, agent) => `${owner} · ${agent}`,
+  const senderLabel = readableSenderLabel(
+    hit.sender.name,
+    senderPresentation.label,
+    hit.sender.kind,
+    zh,
   );
   return (
     <button type="button" className="d-card msg-card search-hit-card" style={{ ...hueStyle, width: "100%", textAlign: "left" }} disabled={disabled} onClick={() => onJump(hit.seq)} title={t("Channel.search.jumpTitle")} aria-label={`${zh ? "查看上下文" : "View context"} #${hit.seq}: ${hit.snippet}`}>
@@ -231,6 +271,7 @@ export function ChannelSearchPanel({
           spellCheck={false}
           onChange={(event) => onSearch(event.target.value)}
           placeholder={t("Channel.search.placeholder")}
+          title={t("Channel.search.jumpHint")}
           aria-label={t("Channel.search.aria")}
           autoFocus
         />
@@ -240,7 +281,7 @@ export function ChannelSearchPanel({
               ? t("Channel.search.searching")
               : agentFilterActive
                 ? t("Channel.search.hitsFiltered", { visible: visibleSearchHits.length, total: searchHits.length })
-                : t("Channel.search.hits", { count: searchHits.length })}
+                : t("Channel.search.resultCount", { count: searchHits.length })}
           </span>
         )}
       </div>
@@ -256,51 +297,57 @@ export function ChannelSearchPanel({
         </button>
       )}
       {query !== "" && !isSeqQuery && (
-        <div className="chan-search-filters">
-          <input
-            className="t-mono chan-filter-input"
-            value={searchFrom}
-            spellCheck={false}
-            list={senderListId}
-            onChange={(event) => onSearchFrom(event.target.value)}
-            placeholder={t("Channel.search.fromPlaceholder")}
-            aria-label={t("Channel.search.fromAria")}
-          />
-          <datalist id={senderListId}>
-            {knownSenders.map((name) => {
-              const presentation = resolveIdentityPresentation(name, identityDisplay);
-              const label = formatIdentityPresentation(
-                presentation,
-                (owner, agent) => `${owner} · ${agent}`,
-              );
-              return <option key={name} value={name} label={label} />;
-            })}
-          </datalist>
-          <details open={Number(searchSince) > 0 || searchInputError !== null || undefined}>
-            <summary>{zh ? "高级筛选" : "Advanced"}</summary>
-          <input
-            className="t-mono chan-filter-input"
-            type="number"
-            min={0}
-            step={1}
-            value={searchSince}
-            onChange={(event) => onSearchSince(event.target.value)}
-            placeholder={t("Channel.search.sincePlaceholder")}
-            aria-label={t("Channel.search.sinceAria")}
-          />
-          <input
-            className="t-mono chan-filter-input chan-filter-input--short"
-            type="number"
-            min={1}
-            max={1000}
-            step={1}
-            value={searchLimit}
-            onChange={(event) => onSearchLimit(event.target.value)}
-            placeholder={t("Channel.search.limitPlaceholder")}
-            aria-label={t("Channel.search.limitAria")}
-          />
-          </details>
-        </div>
+        <details className="chan-search-filters" open={Number(searchSince) > 0 || searchInputError !== null || undefined}>
+          <summary>{t("Channel.search.filters")}</summary>
+          <div className="chan-search-filter-body">
+            <label className="chan-search-field">
+              <span>{t("Channel.search.fromAria")}</span>
+              <input
+                className="t-mono chan-filter-input"
+                value={searchFrom}
+                spellCheck={false}
+                list={senderListId}
+                onChange={(event) => onSearchFrom(event.target.value)}
+                placeholder={t("Channel.search.fromPlaceholder")}
+                aria-label={t("Channel.search.fromAria")}
+              />
+            </label>
+            <datalist id={senderListId}>
+              {knownSenders.filter((name) => name !== "system").map((name) => {
+                const presentation = resolveIdentityPresentation(name, identityDisplay);
+                const label = readableSenderLabel(name, presentation.label, presentation.kind ?? "agent", zh);
+                return <option key={name} value={name} label={label} />;
+              })}
+            </datalist>
+            <label className="chan-search-field">
+              <span>{t("Channel.search.sinceAria")}</span>
+              <input
+                className="t-mono chan-filter-input"
+                type="number"
+                min={0}
+                step={1}
+                value={searchSince}
+                onChange={(event) => onSearchSince(event.target.value)}
+                placeholder={t("Channel.search.sincePlaceholder")}
+                aria-label={t("Channel.search.sinceAria")}
+              />
+            </label>
+            <label className="chan-search-field">
+              <span>{t("Channel.search.limitAria")}</span>
+              <input
+                className="t-mono chan-filter-input chan-filter-input--short"
+                type="number"
+                min={1}
+                max={1000}
+                step={1}
+                value={searchLimit}
+                onChange={(event) => onSearchLimit(event.target.value)}
+                placeholder={t("Channel.search.limitPlaceholder")}
+                aria-label={t("Channel.search.limitAria")}
+              />
+            </label>
+          </div>
+        </details>
       )}
       {!isSeqQuery && searchInputError !== null && (
         <p className="banner banner--yellow" role="alert">

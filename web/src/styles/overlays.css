@@ -323,6 +323,8 @@
   overflow: hidden;
 }
 
+.channel-panel-overlay:has(.chan-search-panel) .channel-panel-card { width: min(600px, calc(100vw - 32px)); }
+
 .channel-panel-head {
   display: flex;
   align-items: center;
@@ -1131,6 +1133,11 @@
     max-height: 100%;
     border: 0;
     border-radius: 0;
+  }
+
+  .channel-panel-overlay:has(.chan-search-panel) { padding: 8px; align-items: end; }
+  :root .channel-panel-overlay:has(.chan-search-panel) .channel-panel-card {
+    width: 100%; height: auto; max-height: 85%; border: 1px solid var(--t-border); border-radius: 18px;
   }
 
   :is(.agent-join-card, .channel-panel-body, .settings-content) :is(input:not([type=checkbox]):not([type=radio]), select, textarea) {

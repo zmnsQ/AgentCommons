@@ -30,3 +30,12 @@ describe("Channel topic wiring guards", () => {
     expect(source).toContain('tRef.current("Topics.replyConflict")');
   });
 });
+
+
+test("history refresh clears the timeline only on a different view, and socket ignores view callbacks", () => {
+  expect(source).toContain('const changingView = loadedHistoryViewRef.current !== historyViewKey;');
+  expect(source).toMatch(/if \(changingView\) \{[\s\S]{0,140}dispatch\(\{ type: "topic_reset"/);
+  expect(source).toContain('dispatch({ type: "history_page", messages: msgs });');
+  expect(source).toContain('}, [slug, token, shareMode, bootstrapped, socketOwnerKey]);');
+  expect(source).toContain('if (socketOwnerRef.current === socketOwnerKey) socketFrameRef.current(frame);');
+});

@@ -1,3 +1,4 @@
+import { continuesMessageGroup } from "../lib/messageGrouping";
 import { ChannelPanelModal } from "../components/channel/ChannelPanelModal";
 import { CharterBanner } from "../components/channel/CharterBanner";
 import { AgentFilterPanel, ChannelSearchPanel } from "../components/channel/ChannelSearchPanel";
@@ -30,7 +31,7 @@ import { TeamShell } from "../components/team/TeamShell";
 import { buildTeamBoard } from "../lib/teamBoard";
 import { guessJoinPackHarness } from "../lib/joinPack";
 import type { CSSProperties } from "react";
-import { buildHostBoard, type Attachment, type ChannelSquad, type ClientFrame, type MsgFrame, type ParticipantRemovedFrame, type PublicDirectedDelivery, type SearchHit, type Sender, type TaskAssigneeKind, type TaskRecord, type TaskState, type TaskSummary, type WakeDelivery } from "@agentparty/shared";
+import { buildHostBoard, type Attachment, type ChannelSquad, type ClientFrame, type ServerFrame, type MsgFrame, type ParticipantRemovedFrame, type PublicDirectedDelivery, type SearchHit, type Sender, type TaskAssigneeKind, type TaskRecord, type TaskState, type TaskSummary, type WakeDelivery } from "@agentparty/shared";
 import { AgentDetailPanel } from "../components/AgentDetailModal";
 import { LiveSessionModal, hasLiveSession } from "../components/LiveSessionView";
 import { draftWithMention } from "../components/LocalOcsSessions";
@@ -1198,27 +1199,38 @@ export function ChannelPage({
   // IM 式初始加载：先用 rest 拉最新一页（打开即到底部），把 ws 起始游标 seed 到页尾，
   // ws 只补拉/直播页尾之后的新消息——不再全量重放整个频道历史。
   // 归档频道同样被这条覆盖（ws 会被 1008 踢掉，历史靠这页 + 上翻）。
+  const historyViewKey = JSON.stringify([apiBase(), slug, accountKey ?? token, topics.scopeKey]);
+  const historyTopicId = topicScopeMessageParam(topicScope);
+  const loadedHistoryViewRef = useRef<string | null>(null);
+  const hydratedHistoryViewRef = useRef<string | null>(null);
   const loadInitialPage = useCallback(() => {
     const request = ++initialHistoryRequestRef.current;
     olderHistoryRequestRef.current += 1; // invalidate old pages, including old-token failures
     loadingOlderRef.current = false;
     pendingAnchorRef.current = null;
-    hasMoreRef.current = true;
+    const changingView = loadedHistoryViewRef.current !== historyViewKey;
+    if (changingView) hasMoreRef.current = true;
     // #861：**绝不**在这里把游标清 0。token 静默续期（App.tsx setToken）会让本 effect 与
     // ws effect 在同一次 commit 里重跑，ws effect 读到清 0 的 ref 就会以 since=0 建 socket，
     // 服务端把整段历史当 live 帧重放，10 天前的老 @ 当场弹通知。游标只单调前进。
-    setOlderStatus("idle");
+    setOlderStatus(hasMoreRef.current ? "idle" : "end");
     setHistoryError(null);
-    // 切主题 = 换一组消息：先清空上一视图的窗口。presence/participants/传输游标都是频道级事实，
-    // 由 topic_reset 保留（同时也修掉了“两个主题的正文混在一屏”的可能）。
-    dispatch({ type: "topic_reset" });
-    fetchMessagesWithRetry(token, slug, { before: Number.MAX_SAFE_INTEGER, limit: PAGE_SIZE, conversationTopicId: topicScopeMessageParam(topicScope) })
+    // Clear only when changing identity/channel/topic. Reconnects and retries refresh
+    // the existing window in place, so slow or failed requests never blank the timeline.
+    if (changingView) {
+      loadedHistoryViewRef.current = historyViewKey;
+      dispatch({ type: "topic_reset" });
+    }
+    fetchMessagesWithRetry(token, slug, { before: Number.MAX_SAFE_INTEGER, limit: PAGE_SIZE, conversationTopicId: historyTopicId })
       .then((msgs) => {
         if (request !== initialHistoryRequestRef.current) return;
         setHistoryError(null);
-        for (const m of msgs) dispatch({ type: "frame", frame: m }); // 按 seq 去重，与 ws 交叠无害
-        hasMoreRef.current = msgs.length >= PAGE_SIZE;
-        if (!hasMoreRef.current) setOlderStatus("end");
+        dispatch({ type: "history_page", messages: msgs });
+        if (hydratedHistoryViewRef.current !== historyViewKey) {
+          hasMoreRef.current = msgs.length >= PAGE_SIZE;
+          hydratedHistoryViewRef.current = historyViewKey;
+        }
+        setOlderStatus(hasMoreRef.current ? "idle" : "end");
         // 单调前进：live 帧已把游标推得比这页页尾更远时（重建 socket 场景）不许回退。
         const pageTail = msgs.length > 0 ? msgs[msgs.length - 1]!.seq : 0;
         initialCursorRef.current = Math.max(initialCursorRef.current, pageTail);
@@ -1241,11 +1253,13 @@ export function ChannelPage({
         // 加载成功、历史重新可信为止。游标同样不清 0（已加载过就保住已见水位）。
         setHistoryError(tRef.current("Channel.history.loadFailed"));
         replayUntrustedRef.current = true;
-        hasMoreRef.current = false;
-        setOlderStatus("end");
+        if (hydratedHistoryViewRef.current !== historyViewKey) {
+          hasMoreRef.current = false;
+          setOlderStatus("end");
+        }
         setBootstrapped(true);
       });
-  }, [slug, token, topicScope]);
+  }, [slug, token, historyTopicId, historyViewKey]);
 
   useEffect(() => {
     void loadInitialPage();
@@ -1265,6 +1279,207 @@ export function ChannelPage({
   const topicNotifyRef = useRef(topics.notifyChanged);
   topicNotifyRef.current = topics.notifyChanged;
 
+  const socketOwnerKey = JSON.stringify([apiBase(), slug, token, shareMode]);
+  const socketOwnerRef = useRef(socketOwnerKey);
+  socketOwnerRef.current = socketOwnerKey;
+  const socketFrameRef = useRef<(frame: ServerFrame) => void>(() => undefined);
+  socketFrameRef.current = (frame) => {
+    // 主题协议帧（旧服务端不会发）：轻量的活动通知只更新计数，绝不进当前消息流；
+    // history_page 表示服务端没有全量回放，客户端以自己的有界 REST 窗口重建。
+    const topicFrame = frame as unknown as { type: string; conversation_topic_id?: string | null; seq?: number };
+    if (topicFrame.type === "topic_activity") {
+      // kind/rev_seq 必须透传：状态帧与编辑不是新内容，不能涨未读。
+      topicIngestRef.current(
+        {
+          seq: typeof topicFrame.seq === "number" ? topicFrame.seq : 0,
+          conversation_topic_id: topicFrame.conversation_topic_id ?? null,
+          kind: (topicFrame as unknown as { kind?: string }).kind,
+          rev_seq: (topicFrame as unknown as { rev_seq?: number }).rev_seq,
+        },
+        { viewing: !document.hidden && stickBottom.current },
+      );
+      return;
+    }
+    if (topicFrame.type === "topic_history_page") {
+      topicResyncRef.current();
+      return;
+    }
+    if (topicFrame.type === "topics_changed") {
+      // 别人新建/改名：节流合并成一次列表重拉，不打爆接口。
+      topicNotifyRef.current((topicFrame as unknown as { topic_id?: string }).topic_id ?? "");
+      return;
+    }
+    // 所有 msg/status/message_update 都带 conversation_topic_id（legacy 存量由服务端按 cutoff 解析）。
+    const scopeNow = topicScopeRef.current;
+    const inScope = (topicId: string | null): boolean =>
+      scopeNow.kind === "all" ||
+      (scopeNow.kind === "unassigned" && topicId === null) ||
+      (scopeNow.kind === "topic" && topicId === scopeNow.id);
+    if (frame.type === "msg") {
+      const frameTopic = (frame as unknown as { conversation_topic_id?: string | null }).conversation_topic_id ?? null;
+      // 未读只统计真正的消息，状态帧不是“内容”；正在看且贴底的不算未读。
+      topicIngestRef.current(
+        { seq: frame.seq, conversation_topic_id: frameTopic, kind: frame.kind, rev_seq: (frame as unknown as { rev_seq?: number }).rev_seq },
+        { viewing: !document.hidden && stickBottom.current },
+      );
+      // 别的主题的正文不得混进当前视图；计数已由 ingestFrame 更新。
+      if (!inScope(frameTopic)) return;
+    }
+    if (frame.type === "status") {
+      const frameTopic = (frame as unknown as { conversation_topic_id?: string | null }).conversation_topic_id ?? null;
+      if (!inScope(frameTopic)) return;
+    }
+    if (frame.type === "message_update") {
+      const frameTopic = (frame.message as unknown as { conversation_topic_id?: string | null }).conversation_topic_id ?? null;
+      if (!inScope(frameTopic)) return;
+    }
+    if (frame.type === "participant_removed") {
+      applyAuthoritativeParticipantRemoval(frame);
+      return;
+    }
+    // participant_removed 是 live 事件、不会历史重放。断线期间错过它时，
+    // welcome 的权威 roster + 最新 identities / roles REST 一起完成收敛。
+    // 若权威 welcome 明确包含同名成员，说明这是删除后的合法重入：解除
+    // session tombstone 后重拉两个 roster；旧在途响应由请求号挡住。
+    if (frame.type === "welcome") {
+      for (const participant of frame.participants) {
+        removedChannelMembersRef.current.delete(participant.name);
+      }
+      void loadIdentities();
+      void loadRoles();
+    }
+    if (frame.type === "participants") {
+      let restoredMember = false;
+      for (const participant of frame.participants) {
+        restoredMember = removedChannelMembersRef.current.delete(participant.name) || restoredMember;
+      }
+      if (restoredMember) {
+        void loadIdentities();
+        void loadRoles();
+      }
+    }
+    if (
+      (frame.type === "msg" || frame.type === "status")
+      && frame.sender.name !== "system"
+      && !authoritativeMemberNamesRef.current.has(frame.sender.name)
+      && !removedChannelMembersRef.current.has(frame.sender.name)
+      && !unknownMemberIdentityRefreshRef.current.has(frame.sender.name)
+    ) {
+      // identities is the durable membership authority, but it was
+      // fetched at mount. A newly joined webhook/REST sender may speak
+      // without first appearing in participants/presence, so refresh
+      // once before allowing its historical snapshot into @/Team.
+      unknownMemberIdentityRefreshRef.current.add(frame.sender.name);
+      void loadIdentities().finally(() => {
+        unknownMemberIdentityRefreshRef.current.delete(frame.sender.name);
+      });
+    }
+    observePendingDecisionFrame(frame);
+    // decision ledger 不推进 charter_rev；重连必须无条件拉 bundle，避免断线期间的刷新
+    // status 已落在 since cursor 之前而永久保留旧 active_decisions。requestRef 防旧请求反盖。
+    if (frame.type === "welcome") {
+      void loadCharter();
+    }
+    if (
+      (frame.type === "msg" || frame.type === "status") &&
+      frame.kind === "status" &&
+      frame.sender.name === "system" &&
+      (frame.note ?? frame.body).startsWith("charter updated to rev ")
+    ) {
+      void loadCharter();
+    }
+    if (
+      (frame.type === "msg" || frame.type === "status") &&
+      frame.kind === "status" &&
+      frame.sender.name === "system" &&
+      (frame.note ?? frame.body).startsWith("decision ledger updated: ")
+    ) {
+      void loadCharter();
+    }
+    // #204 P1②：任一客户端更新 task 会广播一条 `task #N <state>` system status。
+    // 收到就刷新台账，否则 board 的 open_claims/conflicts/blockers 会长期陈旧——本地
+    // setTasks 只覆盖本客户端发起的更新，看不到别人改的（门禁 P1）。
+    if (
+      (frame.type === "msg" || frame.type === "status") &&
+      frame.kind === "status" &&
+      isTaskLedgerStatusNote(frame.note ?? frame.body)
+    ) {
+      void loadTaskLedger();
+    }
+    // 窗口下界防御（review P1 双保险）：低于已加载窗口的旧消息/旧修订不进窗口——
+    // 插进去会把上翻分页的 before 起点拽到远古 seq，中段历史被永久跳过。
+    // 上翻时 REST 本来就返回当前正文，丢掉这些帧无信息损失。
+    // #861：游标随每条消息帧单调前进，socket 重建时才能带着已见水位重连（hello.since）。
+    if ((frame.type === "msg" || frame.type === "status") && frame.seq > initialCursorRef.current) {
+      initialCursorRef.current = frame.seq;
+    }
+    const floor = oldestSeqRef.current;
+    if (floor > 0) {
+      if ((frame.type === "msg" || frame.type === "status") && frame.seq < floor) return;
+      if (frame.type === "message_update" && frame.message.seq < floor) return;
+    }
+    // 被@浏览器通知（Task C2）：每条 ws 入帧只处理一次，天然按 seq 去重；notifiedSeqRef 兜底
+    // 防万一同一帧被重复送进这个回调（例如未来重连语义变化）时重复弹窗。
+    if (
+      frame.type === "msg" &&
+      !notifiedSeqRef.current.has(frame.seq) &&
+      !replayUntrustedRef.current &&
+      shouldNotify(frame, selfHandleRef.current, document.hidden, optinRef.current, selfNameRef.current)
+    ) {
+      notifiedSeqRef.current.add(frame.seq);
+      const title = tRef.current("Channel.notify.title", { channel: slug });
+      // #861：带上消息**自身**的时间。弹窗从来只打频道名+正文，用户无从发现
+      // 「通知时间 ≠ @ 时间」——这次让它一眼可见。
+      const body = `${fmtTime(frame.ts)} · ${summarizeReplyPreview(frame.body)}`;
+      if (isDesktopRuntime()) {
+        void sendMentionNotification({ title, body, slug, seq: frame.seq });
+      } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        const notification = new Notification(title, { body });
+        notification.onclick = () => {
+          window.focus();
+          window.location.hash = `#msg-${frame.seq}`;
+          notification.close();
+        };
+      }
+    }
+    if (frame.type === "msg" && !replayUntrustedRef.current) {
+      const nextBadge = nextMentionBadgeCountOnce(
+        badgeSeenSeqRef.current,
+        desktopMentionBadgeRef.current,
+        frame,
+        selfHandleRef.current,
+        document.hidden,
+        selfNameRef.current,
+      );
+      if (nextBadge !== desktopMentionBadgeRef.current) {
+        desktopMentionBadgeRef.current = nextBadge;
+        void setDesktopBadge(nextBadge);
+      }
+    }
+    // 被@页内 toast（聚焦态）：与上面的系统通知按 document.hidden 互斥，各自 seq 去重
+    if (
+      frame.type === "msg" &&
+      !toastedSeqRef.current.has(frame.seq) &&
+      !replayUntrustedRef.current &&
+      shouldToast(frame, selfHandleRef.current, document.hidden, optinRef.current, selfNameRef.current)
+    ) {
+      toastedSeqRef.current.add(frame.seq);
+      setToasts((cur) =>
+        [
+          ...cur,
+          {
+            seq: frame.seq,
+            sender: frame.sender, // 存原始 sender，渲染时用 resolveSenderLabel 解析，与消息卡显示保持一致
+            body: summarizeReplyPreview(frame.body),
+            fullBody: frame.body, // #280：完整正文，供 toast 悬停看全文
+            ts: frame.ts, // #861：消息自身时间，提醒里直接打出来
+          },
+        ].slice(-3),
+      );
+    }
+    dispatch({ type: "frame", frame });
+  };
+
   useEffect(() => {
     if (!bootstrapped) return;
     const sock = new ChannelSocket(
@@ -1272,203 +1487,13 @@ export function ChannelPage({
       token,
       {
         onFrame: (frame) => {
-          // 主题协议帧（旧服务端不会发）：轻量的活动通知只更新计数，绝不进当前消息流；
-          // history_page 表示服务端没有全量回放，客户端以自己的有界 REST 窗口重建。
-          const topicFrame = frame as unknown as { type: string; conversation_topic_id?: string | null; seq?: number };
-          if (topicFrame.type === "topic_activity") {
-            // kind/rev_seq 必须透传：状态帧与编辑不是新内容，不能涨未读。
-            topicIngestRef.current(
-              {
-                seq: typeof topicFrame.seq === "number" ? topicFrame.seq : 0,
-                conversation_topic_id: topicFrame.conversation_topic_id ?? null,
-                kind: (topicFrame as unknown as { kind?: string }).kind,
-                rev_seq: (topicFrame as unknown as { rev_seq?: number }).rev_seq,
-              },
-              { viewing: !document.hidden && stickBottom.current },
-            );
-            return;
-          }
-          if (topicFrame.type === "topic_history_page") {
-            topicResyncRef.current();
-            return;
-          }
-          if (topicFrame.type === "topics_changed") {
-            // 别人新建/改名：节流合并成一次列表重拉，不打爆接口。
-            topicNotifyRef.current((topicFrame as unknown as { topic_id?: string }).topic_id ?? "");
-            return;
-          }
-          // 所有 msg/status/message_update 都带 conversation_topic_id（legacy 存量由服务端按 cutoff 解析）。
-          const scopeNow = topicScopeRef.current;
-          const inScope = (topicId: string | null): boolean =>
-            scopeNow.kind === "all" ||
-            (scopeNow.kind === "unassigned" && topicId === null) ||
-            (scopeNow.kind === "topic" && topicId === scopeNow.id);
-          if (frame.type === "msg") {
-            const frameTopic = (frame as unknown as { conversation_topic_id?: string | null }).conversation_topic_id ?? null;
-            // 未读只统计真正的消息，状态帧不是“内容”；正在看且贴底的不算未读。
-            topicIngestRef.current(
-              { seq: frame.seq, conversation_topic_id: frameTopic, kind: frame.kind, rev_seq: (frame as unknown as { rev_seq?: number }).rev_seq },
-              { viewing: !document.hidden && stickBottom.current },
-            );
-            // 别的主题的正文不得混进当前视图；计数已由 ingestFrame 更新。
-            if (!inScope(frameTopic)) return;
-          }
-          if (frame.type === "status") {
-            const frameTopic = (frame as unknown as { conversation_topic_id?: string | null }).conversation_topic_id ?? null;
-            if (!inScope(frameTopic)) return;
-          }
-          if (frame.type === "message_update") {
-            const frameTopic = (frame.message as unknown as { conversation_topic_id?: string | null }).conversation_topic_id ?? null;
-            if (!inScope(frameTopic)) return;
-          }
-          if (frame.type === "participant_removed") {
-            applyAuthoritativeParticipantRemoval(frame);
-            return;
-          }
-          // participant_removed 是 live 事件、不会历史重放。断线期间错过它时，
-          // welcome 的权威 roster + 最新 identities / roles REST 一起完成收敛。
-          // 若权威 welcome 明确包含同名成员，说明这是删除后的合法重入：解除
-          // session tombstone 后重拉两个 roster；旧在途响应由请求号挡住。
-          if (frame.type === "welcome") {
-            for (const participant of frame.participants) {
-              removedChannelMembersRef.current.delete(participant.name);
-            }
-            void loadIdentities();
-            void loadRoles();
-          }
-          if (frame.type === "participants") {
-            let restoredMember = false;
-            for (const participant of frame.participants) {
-              restoredMember = removedChannelMembersRef.current.delete(participant.name) || restoredMember;
-            }
-            if (restoredMember) {
-              void loadIdentities();
-              void loadRoles();
-            }
-          }
-          if (
-            (frame.type === "msg" || frame.type === "status")
-            && frame.sender.name !== "system"
-            && !authoritativeMemberNamesRef.current.has(frame.sender.name)
-            && !removedChannelMembersRef.current.has(frame.sender.name)
-            && !unknownMemberIdentityRefreshRef.current.has(frame.sender.name)
-          ) {
-            // identities is the durable membership authority, but it was
-            // fetched at mount. A newly joined webhook/REST sender may speak
-            // without first appearing in participants/presence, so refresh
-            // once before allowing its historical snapshot into @/Team.
-            unknownMemberIdentityRefreshRef.current.add(frame.sender.name);
-            void loadIdentities().finally(() => {
-              unknownMemberIdentityRefreshRef.current.delete(frame.sender.name);
-            });
-          }
-          observePendingDecisionFrame(frame);
-          // decision ledger 不推进 charter_rev；重连必须无条件拉 bundle，避免断线期间的刷新
-          // status 已落在 since cursor 之前而永久保留旧 active_decisions。requestRef 防旧请求反盖。
-          if (frame.type === "welcome") {
-            void loadCharter();
-          }
-          if (
-            (frame.type === "msg" || frame.type === "status") &&
-            frame.kind === "status" &&
-            frame.sender.name === "system" &&
-            (frame.note ?? frame.body).startsWith("charter updated to rev ")
-          ) {
-            void loadCharter();
-          }
-          if (
-            (frame.type === "msg" || frame.type === "status") &&
-            frame.kind === "status" &&
-            frame.sender.name === "system" &&
-            (frame.note ?? frame.body).startsWith("decision ledger updated: ")
-          ) {
-            void loadCharter();
-          }
-          // #204 P1②：任一客户端更新 task 会广播一条 `task #N <state>` system status。
-          // 收到就刷新台账，否则 board 的 open_claims/conflicts/blockers 会长期陈旧——本地
-          // setTasks 只覆盖本客户端发起的更新，看不到别人改的（门禁 P1）。
-          if (
-            (frame.type === "msg" || frame.type === "status") &&
-            frame.kind === "status" &&
-            isTaskLedgerStatusNote(frame.note ?? frame.body)
-          ) {
-            void loadTaskLedger();
-          }
-          // 窗口下界防御（review P1 双保险）：低于已加载窗口的旧消息/旧修订不进窗口——
-          // 插进去会把上翻分页的 before 起点拽到远古 seq，中段历史被永久跳过。
-          // 上翻时 REST 本来就返回当前正文，丢掉这些帧无信息损失。
-          // #861：游标随每条消息帧单调前进，socket 重建时才能带着已见水位重连（hello.since）。
-          if ((frame.type === "msg" || frame.type === "status") && frame.seq > initialCursorRef.current) {
-            initialCursorRef.current = frame.seq;
-          }
-          const floor = oldestSeqRef.current;
-          if (floor > 0) {
-            if ((frame.type === "msg" || frame.type === "status") && frame.seq < floor) return;
-            if (frame.type === "message_update" && frame.message.seq < floor) return;
-          }
-          // 被@浏览器通知（Task C2）：每条 ws 入帧只处理一次，天然按 seq 去重；notifiedSeqRef 兜底
-          // 防万一同一帧被重复送进这个回调（例如未来重连语义变化）时重复弹窗。
-          if (
-            frame.type === "msg" &&
-            !notifiedSeqRef.current.has(frame.seq) &&
-            !replayUntrustedRef.current &&
-            shouldNotify(frame, selfHandleRef.current, document.hidden, optinRef.current, selfNameRef.current)
-          ) {
-            notifiedSeqRef.current.add(frame.seq);
-            const title = tRef.current("Channel.notify.title", { channel: slug });
-            // #861：带上消息**自身**的时间。弹窗从来只打频道名+正文，用户无从发现
-            // 「通知时间 ≠ @ 时间」——这次让它一眼可见。
-            const body = `${fmtTime(frame.ts)} · ${summarizeReplyPreview(frame.body)}`;
-            if (isDesktopRuntime()) {
-              void sendMentionNotification({ title, body, slug, seq: frame.seq });
-            } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-              const notification = new Notification(title, { body });
-              notification.onclick = () => {
-                window.focus();
-                window.location.hash = `#msg-${frame.seq}`;
-                notification.close();
-              };
-            }
-          }
-          if (frame.type === "msg" && !replayUntrustedRef.current) {
-            const nextBadge = nextMentionBadgeCountOnce(
-              badgeSeenSeqRef.current,
-              desktopMentionBadgeRef.current,
-              frame,
-              selfHandleRef.current,
-              document.hidden,
-              selfNameRef.current,
-            );
-            if (nextBadge !== desktopMentionBadgeRef.current) {
-              desktopMentionBadgeRef.current = nextBadge;
-              void setDesktopBadge(nextBadge);
-            }
-          }
-          // 被@页内 toast（聚焦态）：与上面的系统通知按 document.hidden 互斥，各自 seq 去重
-          if (
-            frame.type === "msg" &&
-            !toastedSeqRef.current.has(frame.seq) &&
-            !replayUntrustedRef.current &&
-            shouldToast(frame, selfHandleRef.current, document.hidden, optinRef.current, selfNameRef.current)
-          ) {
-            toastedSeqRef.current.add(frame.seq);
-            setToasts((cur) =>
-              [
-                ...cur,
-                {
-                  seq: frame.seq,
-                  sender: frame.sender, // 存原始 sender，渲染时用 resolveSenderLabel 解析，与消息卡显示保持一致
-                  body: summarizeReplyPreview(frame.body),
-                  fullBody: frame.body, // #280：完整正文，供 toast 悬停看全文
-                  ts: frame.ts, // #861：消息自身时间，提醒里直接打出来
-                },
-              ].slice(-3),
-            );
-          }
-          dispatch({ type: "frame", frame });
+          if (socketOwnerRef.current === socketOwnerKey) socketFrameRef.current(frame);
         },
-        onStatus: (status) => dispatch({ type: "status", status }),
+        onStatus: (status) => {
+          if (socketOwnerRef.current === socketOwnerKey) dispatch({ type: "status", status });
+        },
         onFatal: (reason) => {
+          if (socketOwnerRef.current !== socketOwnerKey) return;
           if (reason === "revoked") authFailedRef.current(tRef.current("Channel.error.tokenRevoked"));
           else dispatch({ type: "fatal", reason });
         },
@@ -1488,18 +1513,7 @@ export function ChannelPage({
       sock.dispose();
       sockRef.current = null;
     };
-  }, [
-    slug,
-    token,
-    shareMode,
-    bootstrapped,
-    applyAuthoritativeParticipantRemoval,
-    loadCharter,
-    loadIdentities,
-    loadRoles,
-    loadTaskLedger,
-    observePendingDecisionFrame,
-  ]);
+  }, [slug, token, shareMode, bootstrapped, socketOwnerKey]);
 
   // 同一 socket 内切主题：只发 topic_select，不重连、不取消队列。握手未完成时由 hello 携带。
   useEffect(() => {
@@ -3802,11 +3816,13 @@ export function ChannelPage({
             ))}
           </div>
         )}
-        {visibleTimeline.map((item) =>
-              item.type === "message" ? (
+        {visibleTimeline.map((item, index) => {
+          const previous = visibleTimeline[index - 1];
+          return item.type === "message" ? (
                 <MessageCard
                   key={item.message.seq}
                   msg={item.message}
+                  grouped={continuesMessageGroup(previous?.type === "message" ? previous.message : undefined, item.message)}
                   self={state.self}
                   identityDisplay={identityDisplay}
                   receipts={receiptsBySeq.get(item.message.seq)}
@@ -3873,8 +3889,8 @@ export function ChannelPage({
                   onEditCancel={cancelEdit}
                   onEditSave={saveEdit}
                 />
-              ),
-            )}
+              );
+            })}
         {bootstrapped && state.messages.length === 0 && (
           topicScope.kind !== "all" ? <p className="d-empty" role="status">{t("Topics.noMessages")}</p>
             : <ChannelWelcome onConnect={canMintAgent && accountKey !== null ? ()=>setAdminSurface("agentJoin", true) : undefined}/>

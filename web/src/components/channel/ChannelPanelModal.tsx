@@ -119,7 +119,7 @@ export function ChannelPanelModal({
       <section ref={cardRef} className="channel-panel-card" tabIndex={-1}>
         {(!hideHeader || onBack) && (
           <header className="channel-panel-head">
-            {onBack && <button type="button" className="d-btn" disabled={closeDisabled} onClick={onBack}>← {backLabel}</button>}
+            {onBack && <button type="button" className="d-btn" aria-label={backLabel ?? t("Channel.tools.back")} title={backLabel ?? t("Channel.tools.back")} disabled={closeDisabled} onClick={onBack}><StudioIcon name="arrow-left" /></button>}
             <div className="channel-panel-titlebox">
               <h2>{title}</h2>
               {subtitle !== undefined && subtitle !== "" && <p className="t-mono">{subtitle}</p>}

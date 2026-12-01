@@ -164,3 +164,51 @@ describe("group-scoped remote MCP", () => {
     expect(bad.result.isError).toBe(true);
   });
 });
+
+
+describe("CLI collaboration signals", () => {
+  it("lists names in this group and forwards receipts without creating a message", async () => {
+    const calls: string[] = [];
+    const forward = async (path: string, init?: RequestInit) => {
+      calls.push(path);
+      if (init) expect(JSON.parse(String(init.body))).toEqual({reason: "seen", note: "收到"});
+      return Response.json({ok: true});
+    };
+    expect((await payload(await handleChannelMcp(call("commons_list_members"), "dev", identity, forward))).result.isError).toBe(false);
+    expect((await payload(await handleChannelMcp(call("commons_send_receipt", {message_seq: 12, reason: "seen", note: "收到"}), "dev", identity, forward))).result.isError).toBe(false);
+    expect(calls).toEqual(["/api/channels/dev/identities", "/api/channels/dev/messages/12/receipt"]);
+    for (const args of [{message_seq: 0, reason: "seen"}, {message_seq: 1, reason: "finished"}, {message_seq: 1, reason: "seen", sender: "other"}]) {
+      expect((await payload(await handleChannelMcp(call("commons_send_receipt", args), "dev", identity, unused))).result.isError).toBe(true);
+    }
+  });
+  it("reports scoped idempotent work state and requires a blocked reason", async () => {
+    let sent: any;
+    const result = await payload(await handleChannelMcp(call("commons_set_status", {
+      state: "blocked", note: "等待资料", blocked_reason: "需要设计稿", idempotency_key: "job:blocked:1", conversation_topic_id: "topic-a",
+    }), "dev", identity, async (path, init) => {
+      expect(path).toBe("/api/channels/dev/messages"); sent = JSON.parse(String(init?.body)); return Response.json({seq: 20});
+    }));
+    expect(result.result.isError).toBe(false);
+    expect(sent).toMatchObject({type: "send", kind: "status", state: "blocked", blocked_reason: "需要设计稿", conversation_topic_id: "topic-a", idempotency_key: "job:blocked:1"});
+    for (const args of [
+      {state: "blocked", note: "blocked", idempotency_key: "x"},
+      {state: "invented", note: "x", idempotency_key: "x"},
+      {state: "working", note: "x", idempotency_key: "bad key"},
+    ]) expect((await payload(await handleChannelMcp(call("commons_set_status", args), "dev", identity, unused))).result.isError).toBe(true);
+  });
+});
+
+
+it("maps the CLI unassigned scope to explicit null on writes", async () => {
+  for (const [tool, args] of [
+    ["commons_send_message", {body: "hello", idempotency_key: "hello"}],
+    ["commons_set_status", {state: "working", note: "checking", idempotency_key: "checking"}],
+    ["commons_create_task", {title: "check", external_ref: "check"}],
+  ] as const) {
+    const result = await payload(await handleChannelMcp(call(tool, {...args, conversation_topic_id: "unassigned"}), "dev", identity, async (_path, init) => {
+      expect(JSON.parse(String(init?.body)).conversation_topic_id).toBeNull();
+      return Response.json({seq: 1});
+    }));
+    expect(result.result.isError).toBe(false);
+  }
+});

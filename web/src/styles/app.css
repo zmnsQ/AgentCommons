@@ -8626,3 +8626,38 @@ button.roster-name:hover { text-decoration-color: var(--d-ink); }
 @media (max-width: 640px) {
   .ocs-migration-notice-install { grid-template-columns: minmax(0, 1fr); }
 }
+/* 搜索面板与发送者筛选：默认收起，名字优先于技术 ID。 */
+.agent-filter-summary { display: flex; align-items: center; gap: var(--ac-space-2); flex-wrap: wrap; }
+.agent-filter-toggle { display: inline-flex; align-items: center; gap: var(--ac-space-2); min-height: 34px; }
+.agent-filter-toggle.is-active { border-color: var(--ac-accent-border); background: var(--ac-accent-soft); }
+.agent-filter-toggle svg { width: 15px; height: 15px; opacity: 0.7; }
+.agent-filter-body { margin-top: var(--ac-space-2); display: flex; flex-direction: column; gap: var(--ac-space-2); }
+.agent-filter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16ch; }
+.agent-filter-kindtag { font-size: 0.68rem; opacity: 0.55; }
+.chan-search-filters summary { cursor: pointer; font-size: 0.82rem; opacity: 0.8; }
+.chan-search-filter-body { display: flex; flex-wrap: wrap; gap: var(--ac-space-2); margin-top: var(--ac-space-2); }
+.chan-search-field { display: flex; flex-direction: column; gap: 2px; font-size: 0.72rem; opacity: 0.9; }
+@media (max-width: 720px) {
+  .agent-filter-toggle { width: 100%; justify-content: space-between; min-height: 44px; }
+  .agent-filter-chip { min-height: 36px; }
+  .chan-search-filter-body { flex-direction: column; }
+  .chan-search-field .chan-filter-input { width: 100%; }
+}
+/* 站内大图：轻量 overlay，无动画依赖；点背景或 Esc 关闭。 */
+.msg-lightbox {
+  position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: rgba(8, 10, 16, 0.82);
+}
+.msg-lightbox-img { max-width: 100%; max-height: calc(100vh - 48px); width: auto; height: auto; object-fit: contain; border-radius: 8px; }
+.msg-lightbox-close {
+  position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.45); color: #fff;
+  font-size: 22px; line-height: 1; cursor: pointer;
+}
+.msg-lightbox-close:hover { background: rgba(0,0,0,0.65); }
+.composer-image-hint { font-size: 0.72rem; opacity: 0.55; margin-left: var(--ac-space-2); }
+@media (max-width: 720px) {
+  .msg-lightbox { padding: 0; }
+  .msg-lightbox-img { max-height: 100vh; border-radius: 0; }
+  .composer-image-hint { flex-basis: 100%; margin: 0; font-size: 11px; }
+}

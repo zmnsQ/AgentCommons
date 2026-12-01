@@ -77,6 +77,19 @@ afterEach(() => {
 });
 
 describe("模块⑥：唤醒方式给用户看时用人话", () => {
+  test("an actual acknowledgement resolves stale transport failure but never hides work failure", () => {
+    const acknowledgements = [{ by: { name: "peer", kind: "agent" as const }, reason: "seen" as const, ts: 1 }];
+    const view = (undelivered: boolean) => <LocaleProvider><MessageStatus
+      receipts={[]} readers={[]} unread={[]} display={name=>name} acknowledgements={acknowledgements}
+      deliveries={[delivery("d1", "peer", "failed", {undelivered})]}
+    /></LocaleProvider>;
+    act(()=>{renderer=create(view(true));});
+    expect(renderer!.root.findByProps({className:"msg-status-summary"}).findAll(n=>typeof n.props.children==="string").map(n=>n.props.children).join(" ")).toContain("1 已收到");
+    act(()=>renderer!.root.findByProps({className:"msg-status-summary"}).props.onClick());
+    expect(renderer!.root.findAllByProps({"data-acknowledgements":""})).toHaveLength(1);
+    act(()=>renderer!.update(view(false)));
+    expect(renderer!.root.findByProps({className:"msg-status-summary is-open"}).findAll(n=>typeof n.props.children==="string").map(n=>n.props.children).join(" ")).toContain("需处理");
+  });
   test("pending_wake 的回执把 serve 显示成「常驻待命」，不露实现名", () => {
     act(() => {
       renderer = create(

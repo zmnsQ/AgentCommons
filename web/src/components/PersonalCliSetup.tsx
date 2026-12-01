@@ -1,6 +1,6 @@
 import {AgentAccessRecovery} from "./AgentAccessRecovery";
+import {agentCommonsInstallCommand} from "./AgentCommonsInstall";
 import {McpSecurityPanel} from "./McpSecurityPanel";
-import {AgentCommonsInstall} from "./AgentCommonsInstall";
 import {useEffect,useRef,useState} from "react";
 import {useLocale} from "../i18n/locale";
 import {useT} from "../i18n/useT";
@@ -13,66 +13,95 @@ import {StudioIcon} from "./StudioIcon";
 import "../styles/coding-agent-setup.css";
 import "../styles/personal-cli.css";
 
-// 个人 Agent（小豆这类）的纯 CLI 接入：安装 → 连接 → 发任务。
-// 与 MCP 向导刻意分开；只保留每一步现在需要的说明，安全靠实现，失败才提示下一步。
+// 个人 Agent 的纯 CLI 接入：填名称 → 生成一段完整提示词 → 复制给任意 Agent。
+// 提示词自带 Token（用户已授权）、两个平台的安装命令、非交互连接和一次真实回帖；
+// 收件 Agent 不需要再回来补任何占位符，也不需要 TTY。
 
 const quote=(value:string)=>"'"+value.replace(/'/g,"'\\''")+"'";
 
-/** 纯 CLI 连接命令。只允许 --client generic + --cli-only：MCP 与 events 属于另一条路径。 */
+/** 纯 CLI 连接命令。只允许 --client generic + --cli-only；凭据走 stdin。 */
 export function personalCliConnectCommand(server:string,slug:string,name:string){
   const origin=new URL(server);
   if(origin.protocol!=="https:"||origin.origin!==server||!/^[-a-z0-9]+$/.test(slug)||!/^[-A-Za-z0-9._]+$/.test(name))throw Error("Invalid connection parameters");
-  return `agentcommons connect --server ${quote(server)} --channel ${quote(slug)} --name ${quote(name)} --client generic --cli-only --yes`;
+  return `agentcommons connect --server ${quote(server)} --channel ${quote(slug)} --name ${quote(name)} --client generic --cli-only --yes --token-stdin`;
+}
+
+export interface PersonalCliPromptInput {
+  server:string;slug:string;name:string;token:string;zh:boolean;
 }
 
 /**
- * 交给宿主内 agent 的工作指令：六步、可替换、不含凭据。
- * <连接名> 用 connect 返回的真实 profile；身份以 commons_profile 为准。
+ * 一段可直接交给任意 Agent 的接入提示词。
+ * 关键点：不假设操作系统（两个平台都写出来）、不用 TTY 粘贴（--token-stdin）、
+ * 不需要用户补任何句子——默认就是回一句“接入成功”。
  */
-export function personalCliPrompt(slug:string,name:string,zh:boolean){
-  if(!/^[-a-z0-9]+$/.test(slug)||!/^[-A-Za-z0-9._]+$/.test(name))throw Error("Invalid connection parameters");
+export function personalCliPrompt({server,slug,name,token,zh}:PersonalCliPromptInput){
+  const unixInstall=agentCommonsInstallCommand(server,"unix");
+  const windowsInstall=agentCommonsInstallCommand(server,"windows");
+  const connect=personalCliConnectCommand(server,slug,name);
   if(zh)return [
-    "1) 用 agentcommons list 找到连接名，再用 agentcommons call commons_profile --profile <连接名> 核对群组；后续调用沿用此 profile。",
-    "2) 用 commons_list_topics 选择我指定的主题；未指定时先问我，没有主题就用 unassigned。",
-    `3) 具体主题先读进度 {"conversation_topic_id":"<主题ID>"} → commons_get_topic（unassigned 跳过）；再读最近 20 条 ` +
-      `{"conversation_topic_id":"<主题ID>","before":9007199254740991,"limit":20} → commons_read_messages（--args-file）`,
-    "4) 处理我在这个主题里交给你的任务：" + "<在这里补一句话>",
-    `5) 用 commons_send_message 回帖：{"body":"<结论>","reply_to":<真实seq>,"idempotency_key":"${name}:<任务>:1"}；同一次发送重试复用 key。`,
-    "6) 返回成功发送的消息编号，结束本轮。",
+    "把这个群接入你的 CLI，并完成一次真实回帖。",
+    `服务器：${server}`,
+    `群组：${slug}`,
+    `身份名：${name}`,
+    `Agent Token：${token}`,
+    "",
+    "1) 安装 CLI（需要 Node.js 22+），按你的系统选一条：",
+    "macOS / Linux：",
+    unixInstall,
+    "Windows (PowerShell)：",
+    windowsInstall,
+    "2) 连接本群。Token 从 stdin 传入，不要写进命令行参数、消息或日志：",
+    `macOS / Linux：printf '%s' '${token}' | ${connect}`,
+    `Windows (PowerShell)：'${token}' | ${connect}`,
+    "命令会打印 profile，后面统一用 agentcommons call <工具名> --profile <该profile> --args-file <参数JSON文件>，所需值由你从返回结果填写。",
+    "3) 验证身份：agentcommons call commons_profile --profile <profile>",
+    "4) 选主题：commons_list_topics --profile <profile>；没有明确指定主题时只用 \"unassigned\" 的未归类消息，不要读其它主题。",
+    `5) 读最近 20 条：{"conversation_topic_id":"unassigned","before":9007199254740991,"limit":20} → commons_read_messages（--args-file）。`+
+      `只有用户指定了具体主题 ID 时，先 commons_get_topic 读进度，再读那个主题的最近 20 条。`,
+    `6) 回一句接入成功：{"body":"已接入本群，可以开始。","reply_to":<你读到的最新消息 seq>,"idempotency_key":"${name}:hello:1"} → commons_send_message；`+
+      `没有可回复的消息就新发一条，带上第 4 步得到的 conversation_topic_id。`,
+    `7) 需要时各用一次：commons_send_receipt(message_seq, reason:"seen") 表示收到，commons_set_status(state, note, idempotency_key) 表示工作状态；`+
+      `@人之前用 commons_list_members 查真实名字，并把名字放进 commons_send_message 的 mentions 数组。`,
+    "8) 报告发出消息的 seq/id，然后停。",
   ].join("\n");
   return [
-    "1) Find the profile with agentcommons list; verify it with agentcommons call commons_profile --profile <profile>. Reuse that profile for later calls.",
-    "2) Use commons_list_topics to select my topic. Ask if unspecified; use unassigned when there are none.",
-    '3) Read progress {"conversation_topic_id":"<id>"} → commons_get_topic (skip for unassigned); then read the latest 20 ' +
-      '{"conversation_topic_id":"<id>","before":9007199254740991,"limit":20} → commons_read_messages (--args-file)',
-    "4) Handle the task I assign in that topic: <add one line here>",
-    `5) Reply with commons_send_message: {"body":"<finding>","reply_to":<real seq>,"idempotency_key":"${name}:<task>:1"}; reuse the key for retries of that send.`,
-    "6) Report the successful message sequence and finish this round.",
-  ].join("\n");
-}
-
-/** 能力自检：只报告真实环境，放在折叠项里。 */
-export function personalCliCapabilityPrompt(zh:boolean){
-  if(zh)return [
-    "请检查你能否执行终端命令。",
-    "可以的话运行 node --version 和 agentcommons --version，告诉我实际结果。",
-  ].join("\n");
-  return [
-    "Check whether you can run terminal commands.",
-    "If so, run node --version and agentcommons --version and tell me the actual results.",
+    "Connect this group to your CLI and complete one real reply.",
+    `Server: ${server}`,
+    `Group: ${slug}`,
+    `Name: ${name}`,
+    `Agent token: ${token}`,
+    "",
+    "1) Install the CLI (Node.js 22+). Use the block for your platform:",
+    "macOS / Linux:",
+    unixInstall,
+    "Windows (PowerShell):",
+    windowsInstall,
+    "2) Connect this group. The token is read from stdin; never put it in arguments, messages or logs:",
+    `macOS / Linux: printf '%s' '${token}' | ${connect}`,
+    `Windows (PowerShell): '${token}' | ${connect}`,
+    "Use the returned profile: agentcommons call <tool> --profile <returned-profile> --args-file <JSON-file>. Fill values yourself from actual tool results.",
+    "3) Verify identity: agentcommons call commons_profile --profile <profile>",
+    '4) Pick a topic: commons_list_topics --profile <profile>; when no topic is specified, use only "unassigned" and do not read other topics.',
+    '5) Read the last 20: {"conversation_topic_id":"unassigned","before":9007199254740991,"limit":20} → commons_read_messages (--args-file). ' +
+      "Only if the user specified a concrete topic id, call commons_get_topic first, then read that topic's last 20.",
+    `6) Confirm once: {"body":"Connected; ready to start.","reply_to":<latest seq you read>,"idempotency_key":"${name}:hello:1"} → commons_send_message. `+
+      "If there is nothing to reply to, send a new message with the conversation_topic_id from step 4.",
+    `7) Use each once when needed: commons_send_receipt(message_seq, reason:"seen") for acknowledgement, commons_set_status(state, note, idempotency_key) for work state; `+
+      "call commons_list_members first and put exact names in commons_send_message mentions.",
+    "8) Report the seq/id of the message you sent, then stop.",
   ].join("\n");
 }
 
 export function PersonalCliSetup({slug,token,namePrefix,accountKey,onBack,canManageSecurity=false}:{slug:string;token:string;namePrefix:string;accountKey?:string;onBack:()=>void;canManageSecurity?:boolean}){
   const {locale}=useLocale(),zh=locale==="zh";const t=useT();
   const [name,setName]=useState(()=>`${namePrefix.replace(/[^A-Za-z0-9._-]/g,"-").slice(0,35)||"my"}-cli`);
-  const [os,setOs]=useState<"unix"|"windows">(typeof navigator!=="undefined"&&/Windows/.test(navigator.userAgent)?"windows":"unix");
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const [credential,setCredential]=useState<{name:string;token:string;generation:number}|null>(null);
   const [unknown,setUnknown]=useState(false),[removedName,setRemovedName]=useState<string|null>(null),[recoveryBusy,setRecoveryBusy]=useState(false);
   const [policy,setPolicy]=useState<McpPolicyResponse|null>(null),[policyError,setPolicyError]=useState(""),[policyLoading,setPolicyLoading]=useState(true),[policyRevision,setPolicyRevision]=useState(0);
   const mounted=useRef(true),pending=useRef(false);
-  // 与 CodingAgentSetup 同一套代次守则：服务器/群组/账号或 token 变化后，旧结果一律作废。
+  // 代次守则：服务器/群组/账号/凭据变化后，旧结果一律作废。
   const key=JSON.stringify([apiOrigin(),slug,accountKey??token]),scope=useRef({key,generation:0});
   if(scope.current.key!==key)scope.current={key,generation:scope.current.generation+1};
   const generation=scope.current.generation,origin=apiOrigin();
@@ -80,7 +109,7 @@ export function PersonalCliSetup({slug,token,namePrefix,accountKey,onBack,canMan
   const current=credential?.generation===generation?credential:null;
   useEffect(()=>{setCredential(null);setBusy(false);setUnknown(false);setRemovedName(null);setRecoveryBusy(false);setError("");setNotice("");pending.current=false;},[key]);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
-  // CLI 内部仍走群 HTTP 工具服务：MCP 关闭或无写权限时 connect/回帖会 403，只在铸造前读一次策略。
+  // CLI 内部仍走群 HTTP 工具服务：MCP 关闭或无写权限时 connect/回帖会被拒，生成前先读一次策略。
   useEffect(()=>{
     const abort=new AbortController();
     setPolicyLoading(true);setPolicyError("");setPolicy(null);
@@ -89,15 +118,13 @@ export function PersonalCliSetup({slug,token,namePrefix,accountKey,onBack,canMan
       .catch(()=>{if(!abort.signal.aborted&&active())setPolicyError(t("PersonalCli.policyError"));})
       .finally(()=>{if(!abort.signal.aborted&&active())setPolicyLoading(false);});
     return ()=>abort.abort();
-    // key 覆盖服务器/群组/账号/凭据变化：换了身份必须重读策略，旧回包由代次丢弃。
   },[token,slug,policyRevision,key]);
   const server=apiOrigin();
   const secureServer=(()=>{try{const url=new URL(server);return url.protocol==="https:"&&url.origin===server;}catch{return false;}})();
-  // 二步验证未开启时策略即使显示 enabled 也不能真正用，必须一起判断，否则会误报可用。
   const policyReady=policy!==null&&policy.policy.enabled&&policy.policy.allow_write&&policy.policy.owner_mfa_enabled;
   const policyBlocked=policy!==null&&!policyReady;
   const copy=async(value:string)=>{const ok=await copyText(value);if(mounted.current)setNotice(ok?t("PersonalCli.copied"):t("PersonalCli.copyFailed"));};
-  const create=async()=>{
+  const generate=async()=>{
     if(!secureServer){setError(t("PersonalCli.secureOnly"));return;}
     if(!policyReady){setError(t("PersonalCli.policyBlocked"));return;}
     if(!active()||pending.current||current||unknown||recoveryBusy||removedName)return;
@@ -113,53 +140,31 @@ export function PersonalCliSetup({slug,token,namePrefix,accountKey,onBack,canMan
       setError(!known?t("PersonalCli.unknown"):e instanceof ForbiddenError&&e.code==="participant_removed"?t("PersonalCli.removed"):e instanceof ConflictError?t("PersonalCli.conflict"):t("PersonalCli.failed"));
     }}finally{clearTimeout(timer);if(active()){pending.current=false;setBusy(false);}}
   };
-  const connect=current?personalCliConnectCommand(server,slug,current.name):"";
-  // 已有身份也能直接拿工作指令：不要求重新 mint 才解锁。
-  // 名字是用户正在输入的，可能带空格/中文：显示用安全兜底，非法只在提交时提示，绝不在这里 throw。
-  const promptName=current?.name??(name.trim().replace(/[^A-Za-z0-9._-]/g,"-").replace(/^[^A-Za-z0-9]+/,"").slice(0,64)||"agent");
-  let prompt="";
-  try{prompt=personalCliPrompt(slug,promptName,zh);}catch{prompt="";}
-  const block=(value:string,aria:string)=><div className="coding-command"><div className="coding-command-head"><span className="coding-command-label">{aria}</span><button type="button" className="d-btn coding-command-copy" aria-label={`${t("PersonalCli.copy")} ${aria}`} onClick={()=>void copy(value)}><StudioIcon name="copy"/>{t("PersonalCli.copy")}</button></div><pre tabIndex={0} aria-label={aria}>{value}</pre></div>;
+  const prompt=current?personalCliPrompt({server,slug,name:current.name,token:current.token,zh}):"";
   return <section className="coding-setup personal-cli-setup" aria-label={t("PersonalCli.title")}>
     <button type="button" className="d-btn d-btn--ghost" onClick={onBack} disabled={busy}><StudioIcon name="arrow-left"/>{t("PersonalCli.back")}</button>
-    <header className="coding-setup-head"><div><span className="ac-kicker">AGENT COMMONS · CLI</span><h3>{t("PersonalCli.title")}</h3><p>{t("PersonalCli.lead")}</p>
-      <a className="personal-cli-guide personal-cli-guide--head" href={server+"/cli/personal-agent.html"} target="_blank" rel="noopener noreferrer">{t("PersonalCli.guideShort")}</a>
-    </div></header>
+    <header className="coding-setup-head"><div><span className="ac-kicker">AGENT COMMONS · CLI</span><h3>{t("PersonalCli.title")}</h3><p>{t("PersonalCli.lead")}</p></div></header>
     {!secureServer&&<p role="alert" className="commons-error">{t("PersonalCli.secureOnly")}</p>}
     {notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className="commons-error">{error}</p>}
     {removedName&&<AgentAccessRecovery name={removedName} slug={slug} token={token} onBusyChange={setRecoveryBusy} onRestored={()=>{if(active()){setRemovedName(null);setError("");setNotice(t("PersonalCli.restored"));}}}/>}
 
-    <section className="coding-step"><h4>{t("PersonalCli.step1")}</h4>
-      <p>{t("PersonalCli.prereq")}</p>
-      <AgentCommonsInstall server={server} os={os} onOsChange={setOs}/>
-      <details className="ac-callout-details"><summary>{t("PersonalCli.capabilityLabel")}</summary>{block(personalCliCapabilityPrompt(zh),t("PersonalCli.capabilityLabel"))}</details>
-    </section>
+    {(policyLoading||policyError!==""||policyBlocked)&&<div className={`personal-cli-status${policyBlocked||policyError!==""?" is-blocked":""}`} role="status" aria-live="polite">
+      {policyLoading&&<span>{t("PersonalCli.policyLoading")}</span>}
+      {!policyLoading&&policyError!==""&&<><span>{t("PersonalCli.policyError")}</span><button type="button" className="d-btn d-btn-ghost topic-inline-btn" onClick={()=>setPolicyRevision(v=>v+1)}>{t("PersonalCli.policyRetry")}</button></>}
+      {!policyLoading&&policyError===""&&policyBlocked&&<><span>{!policy!.policy.owner_mfa_enabled?t("PersonalCli.policyMfaShort"):policy!.policy.enabled?t("PersonalCli.policyReadOnly"):t("PersonalCli.policyDisabled")}</span>
+        <button type="button" className="d-btn d-btn-ghost topic-inline-btn" onClick={()=>setPolicyRevision(v=>v+1)}>{t("PersonalCli.policyRefresh")}</button></>}
+    </div>}
+    {!policyLoading&&policyBlocked&&<details className="ac-callout-details personal-cli-policy-fix"><summary>{t("PersonalCli.policyFix")}</summary>
+      <McpSecurityPanel token={token} slug={slug} canManage={canManageSecurity}/>
+    </details>}
 
-    <section className="coding-step"><h4>{t("PersonalCli.step2")}</h4>
-      {(policyLoading||policyError!==""||policyBlocked)&&<div className={`personal-cli-status${policyBlocked||policyError!==""?" is-blocked":""}`} role="status" aria-live="polite">
-        {policyLoading&&<span>{t("PersonalCli.policyLoading")}</span>}
-        {!policyLoading&&policyError!==""&&<><span>{t("PersonalCli.policyError")}</span><button type="button" className="d-btn d-btn-ghost topic-inline-btn" onClick={()=>setPolicyRevision(v=>v+1)}>{t("PersonalCli.policyRetry")}</button></>}
-        {!policyLoading&&policyError===""&&policyBlocked&&<><span>{!policy!.policy.owner_mfa_enabled?t("PersonalCli.policyMfaShort"):policy!.policy.enabled?t("PersonalCli.policyReadOnly"):t("PersonalCli.policyDisabled")}</span>
-          <button type="button" className="d-btn d-btn-ghost topic-inline-btn" onClick={()=>setPolicyRevision(v=>v+1)}>{t("PersonalCli.policyRefresh")}</button></>}
-      </div>}
-      {!policyLoading&&policyBlocked&&<details className="ac-callout-details personal-cli-policy-fix"><summary>{t("PersonalCli.policyFix")}</summary>
-        <McpSecurityPanel token={token} slug={slug} canManage={canManageSecurity}/>
-      </details>}
-      <label>{t("PersonalCli.nameLabel")}<input className="coding-agent-name" value={name} maxLength={64} onChange={e=>{setName(e.target.value);setRemovedName(null);setError("");}} disabled={busy||unknown||recoveryBusy||!!current} autoComplete="off" spellCheck={false}/></label>
-      {!current?<button type="button" className="d-btn d-btn--primary coding-create" onClick={()=>void create()} disabled={busy||unknown||recoveryBusy||!!removedName||!secureServer||!policyReady}><StudioIcon name="key"/>{busy?t("PersonalCli.creating"):t("PersonalCli.create")}</button>:<>
-        <div className="ac-secret-card">
-          <label>{t("PersonalCli.tokenLabel")}<input className="coding-agent-token" type="password" readOnly value={current.token} autoComplete="off"/></label>
-          <button type="button" className="d-btn coding-copy-token" onClick={()=>void copy(current.token)}><StudioIcon name="copy"/>{t("PersonalCli.copyToken")}</button>
-        </div>
-        {block(connect,t("PersonalCli.connectLabel"))}
-      </>}
-    </section>
-
-    <section className="coding-step"><h4>{t("PersonalCli.step3")}</h4>
-      <p>{t("PersonalCli.step3Body")}</p>
-      <details className="ac-callout-details personal-cli-instruction"><summary>{t("PersonalCli.promptLabel")}</summary>{block(prompt,t("PersonalCli.promptLabel"))}</details>
-    </section>
-
-    <a className="personal-cli-guide" href={server+"/cli/personal-agent.html"} target="_blank" rel="noopener noreferrer">{t("PersonalCli.guide")}</a>
+    {!current?<div className="personal-cli-generate">
+      <label>{t("PersonalCli.nameLabel")}<input className="coding-agent-name" value={name} maxLength={64} onChange={e=>{setName(e.target.value);setRemovedName(null);setError("");}} disabled={busy||unknown||recoveryBusy} autoComplete="off" spellCheck={false}/></label>
+      <button type="button" className="d-btn d-btn--primary coding-create" onClick={()=>void generate()} disabled={busy||unknown||recoveryBusy||!!removedName||!secureServer||!policyReady}><StudioIcon name="key"/>{busy?t("PersonalCli.generating"):t("PersonalCli.generate")}</button>
+    </div>:<section className="personal-cli-prompt">
+      <div className="coding-command-head"><span className="coding-command-label">{t("PersonalCli.promptTitle")}</span>
+        <button type="button" className="d-btn coding-command-copy" aria-label={t("PersonalCli.copy")} onClick={()=>void copy(prompt)}><StudioIcon name="copy"/>{t("PersonalCli.copy")}</button></div>
+      <pre tabIndex={0} aria-label={t("PersonalCli.promptTitle")}>{prompt}</pre>
+    </section>}
   </section>;
 }

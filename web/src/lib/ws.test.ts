@@ -235,6 +235,23 @@ describe("ChannelSocket revCursor (issue #117)", () => {
 });
 
 describe("socket lifecycle ownership",()=>{
+ test("welcome and hello precede actionable frames, including readiness callbacks",()=>{
+  const statuses:string[]=[];
+  const socket=new ChannelSocket("demo","token",{
+   ...noopHandlers(),
+   onStatus:status=>{statuses.push(status);if(status==="open")socket.send({type:"read",cursor:42});},
+  },{conversationTopics:"v1"});
+  socket.connect();const ws=FakeSocket.instances[0]!;ws.open();
+  expect(statuses).toEqual(["connecting"]);
+  expect(socket.send({type:"read",cursor:9})).toBe(false);
+  socket.selectTopic("unassigned");
+  expect(ws.sent).toEqual([]);
+  ws.deliver(welcome(0));
+  expect(ws.sent.map(raw=>JSON.parse(raw).type)).toEqual(["hello","read"]);
+  expect(ws.hello().conversation_topic_id).toBe("unassigned");
+  expect(statuses).toEqual(["connecting","open"]);
+  socket.dispose();
+ });
  test("dispose ignores already queued open/message/close callbacks",()=>{
   const frames:ServerFrame[]=[];const statuses:string[]=[];
   const socket=new ChannelSocket("demo","token",{onFrame:f=>frames.push(f),onStatus:s=>statuses.push(s),onFatal:()=>{}});

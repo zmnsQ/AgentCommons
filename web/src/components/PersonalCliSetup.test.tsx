@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { LocaleProvider } from "../i18n/locale";
 import { AgentConnectionPicker } from "./AgentConnectionPicker";
-import { PersonalCliSetup, personalCliCapabilityPrompt, personalCliConnectCommand, personalCliPrompt } from "./PersonalCliSetup";
+import { PersonalCliSetup, personalCliConnectCommand, personalCliPrompt } from "./PersonalCliSetup";
 
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
 
@@ -60,6 +60,10 @@ afterEach(() => {
   holdPolicy = null;
 });
 
+const text = () => JSON.stringify(renderer!.toJSON());
+const promptNode = () => renderer!.root.findAll((node) => node.type === "pre");
+const generateButton = () => renderer!.root.findByProps({ className: "d-btn d-btn--primary coding-create" });
+
 async function settle() {
   for (let i = 0; i < 6; i += 1) await act(async () => { await Promise.resolve(); });
 }
@@ -76,12 +80,10 @@ async function mount(accountKey = "leo@example.com") {
   return renderer!;
 }
 
-const text = () => JSON.stringify(renderer!.toJSON());
-
-describe("personal CLI command", () => {
-  test("connects with --cli-only and never mixes in MCP-only flags", () => {
-    const command = personalCliConnectCommand("https://a.example", "dev", "xiaodou");
-    expect(command).toContain("--client generic --cli-only --yes");
+describe("connection command", () => {
+  test("reads the token from stdin and never uses MCP-only flags", () => {
+    const command = personalCliConnectCommand("https://a.example", "dev", "demo-cli");
+    expect(command).toContain("--client generic --cli-only --yes --token-stdin");
     expect(command).not.toContain("--manual");
     expect(command).not.toContain("--events");
   });
@@ -92,112 +94,138 @@ describe("personal CLI command", () => {
   });
 });
 
-describe("work instruction stays short and operational", () => {
-  const body = personalCliPrompt("dev", "xiaodou", true);
+describe("the generated prompt is the whole onboarding", () => {
+  const prompt = personalCliPrompt({ server: "https://a.example", slug: "dev", name: "demo-cli", token: "tok-secret", zh: true });
 
-  test("six steps, no clause wall", () => {
-    expect(body.split("\n").length).toBeLessThanOrEqual(6);
-    expect(body).not.toContain("不要");
+  test("carries this server, group, name and the scoped token", () => {
+    expect(prompt).toContain("https://a.example");
+    expect(prompt).toContain("群组：dev");
+    expect(prompt).toContain("身份名：demo-cli");
+    expect(prompt).toContain("tok-secret");
   });
 
-  test("covers identity, topic choice, progress, recent page, reply and report", () => {
-    expect(body).toContain("commons_profile");
-    expect(body).toContain("commons_list_topics");
-    expect(body).toContain("unassigned");
-    expect(body).toContain("commons_get_topic");
-    expect(body).toContain('"before":9007199254740991');
-    expect(body).toContain('"limit":20');
-    expect(body).toContain("reply_to");
-    expect(body).toContain("idempotency_key");
-    expect(body).toContain("unassigned 跳过");
-    expect(body).toContain("重试复用 key");
-    expect(body).toContain("成功发送的消息编号");
+  test("gives both platforms instead of guessing from navigator", () => {
+    expect(prompt).toContain("/cli/install.sh");
+    expect(prompt).toContain("install.ps1");
+    expect(prompt).toContain("macOS / Linux");
+    expect(prompt).toContain("Windows (PowerShell)");
   });
 
-  test("carries no credential material", () => {
-    expect(body).not.toMatch(/ac_[A-Za-z0-9]{8,}/);
-    expect(body).not.toMatch(/[A-Za-z0-9_-]{32,}/);
+  test("feeds the token through stdin, twice, for unix and PowerShell", () => {
+    const lines = prompt.split("\n").filter((line) => line.includes("agentcommons connect"));
+    expect(lines).toHaveLength(2);
+    for (const line of lines) expect(line).toContain("--token-stdin");
+    expect(prompt).toContain("printf '%s' 'tok-secret'");
+    expect(prompt).toContain("'tok-secret' | agentcommons connect");
+  });
+
+  test("is executable without editing: it already says what to reply", () => {
+    expect(prompt).not.toContain("<在这里补一句话>");
+    expect(prompt).toContain("已接入本群");
+    expect(prompt).toContain("reply_to");
+    expect(prompt).toContain("idempotency_key");
+    expect(prompt).toContain("报告发出消息的 seq/id");
+  });
+
+  test("defaults to unassigned and never reads other topics unasked", () => {
+    expect(prompt).toContain('"conversation_topic_id":"unassigned"');
+    expect(prompt).toContain("不要读其它主题");
+    expect(prompt).toContain("commons_get_topic");
+    expect(prompt).toContain('"before":9007199254740991');
+    expect(prompt).toContain('"limit":20');
+  });
+
+  test("mentions receipts, work state and member lookup without adding loops", () => {
+    expect(prompt).toContain("commons_send_receipt");
+    expect(prompt).toContain("commons_set_status");
+    expect(prompt).toContain("commons_list_members");
+  });
+
+  test("does not assume a specific vendor agent", () => {
+    expect(prompt).not.toContain("小豆");
+    expect(prompt).not.toContain("Xiaodou");
   });
 });
 
-describe("capability check", () => {
-  test("is short and only reports reality", () => {
-    const body = personalCliCapabilityPrompt(true);
-    expect(body).toContain("node --version");
-    expect(body).toContain("agentcommons --version");
-    expect(body.split("\n").length).toBeLessThanOrEqual(3);
+describe("generation flow", () => {
+  test("before generating there is only a name and a button", async () => {
+    await mount();
+    expect(promptNode()).toHaveLength(0);
+    expect(createCalls).toBe(0);
+    expect(generateButton()).toBeDefined();
+  });
+
+  test("generating produces one prompt card with the token and no second mint", async () => {
+    await mount();
+    await act(async () => { await generateButton().props.onClick(); });
+    await settle();
+    expect(createCalls).toBe(1);
+    const pre = promptNode();
+    expect(pre).toHaveLength(1);
+    expect(String(pre[0]!.props.children)).toContain("tok-secret");
+    expect(renderer!.root.findAll((node) => node.props.className === "d-btn d-btn--primary coding-create")).toHaveLength(0);
+  });
+
+  test("a double click still creates exactly one identity", async () => {
+    await mount();
+    const button = generateButton();
+    await act(async () => { void button.props.onClick(); void button.props.onClick(); });
+    await settle();
+    expect(createCalls).toBe(1);
+  });
+
+  test("an invalid name while typing never crashes the page", async () => {
+    await mount();
+    const input = renderer!.root.findByProps({ className: "coding-agent-name" });
+    await act(async () => { input.props.onChange({ target: { value: "中文 名 字" } }); });
+    await settle();
+    expect(generateButton()).toBeDefined();
+    expect(createCalls).toBe(0);
   });
 });
 
-describe("policy gating", () => {
-  test("open access enables minting without a coloured status, and the instruction is available before minting", async () => {
-    await mount();
-    expect(text()).toContain("commons_profile");
-    const button = renderer!.root.findByProps({ className: "d-btn d-btn--primary coding-create" });
-    expect(button.props.disabled).toBe(false);
-    // 可用时不铺状态条：只有 loading/blocked 才出提示。
-    expect(renderer!.root.findAll((node) => node.props.role === "status" && String(node.props.className).includes("personal-cli-status"))).toHaveLength(0);
-  });
-
-  test("an owner without two-step verification is not reported as usable", async () => {
-    policyState = { enabled: true, allow_write: true, mfa: false };
-    await mount();
-    expect(renderer!.root.findByProps({ className: "d-btn d-btn--primary coding-create" }).props.disabled).toBe(true);
-    expect(text()).toContain("two-step verification");
-  });
-
-  test("closed access blocks creation and says what to do, without minting", async () => {
+describe("access policy", () => {
+  test("closed access blocks generation and offers the real settings panel", async () => {
     policyState = { enabled: false, allow_write: false };
     await mount();
-    const button = renderer!.root.findByProps({ className: "d-btn d-btn--primary coding-create" });
-    expect(button.props.disabled).toBe(true);
-    expect(text()).toContain("would be rejected");
-    expect(text()).not.toContain("403");
-    await act(async () => { button.props.onClick(); });
+    expect(generateButton().props.disabled).toBe(true);
+    expect(text()).toContain("Change access settings");
+    expect(policyCalls).toBeGreaterThanOrEqual(2);
+    await act(async () => { generateButton().props.onClick(); });
     expect(createCalls).toBe(0);
   });
 
-  test("read-only access blocks replies before they happen", async () => {
+  test("read-only access blocks generation", async () => {
     policyState = { enabled: true, allow_write: false };
     await mount();
-    expect(renderer!.root.findByProps({ className: "d-btn d-btn--primary coding-create" }).props.disabled).toBe(true);
+    expect(generateButton().props.disabled).toBe(true);
     expect(text()).toContain("only allows reading");
   });
 
-  test("blocked access opens the real security panel instead of a dead end", async () => {
-    policyState = { enabled: false, allow_write: false };
+  test("an owner without two-step verification is not treated as ready", async () => {
+    policyState = { enabled: true, allow_write: true, mfa: false };
     await mount();
-    expect(text()).toContain("Change access settings");
-    // McpSecurityPanel 自己也会拉一次策略：说明挂的是真面板，不是一句文案。
-    expect(policyCalls).toBeGreaterThanOrEqual(2);
-
-    const again = renderer!.root.findByProps({ children: "Check again" });
-    const before = policyCalls;
-    await act(async () => { await again.props.onClick(); });
-    await settle();
-    expect(policyCalls).toBeGreaterThan(before);
+    expect(generateButton().props.disabled).toBe(true);
+    expect(text()).toContain("two-step verification");
   });
 
-  test("a failed check offers retry and keeps the create button closed", async () => {
+  test("a failed check offers retry and keeps generation closed", async () => {
     policyState = { enabled: true, allow_write: true, fail: true };
     await mount();
-    expect(renderer!.root.findByProps({ className: "d-btn d-btn--primary coding-create" }).props.disabled).toBe(true);
+    expect(generateButton().props.disabled).toBe(true);
     const retry = renderer!.root.findByProps({ children: "Retry" });
-    expect(retry).toBeDefined();
     policyState = { enabled: true, allow_write: true };
     await act(async () => { retry.props.onClick(); });
     await settle();
     expect(policyCalls).toBeGreaterThan(1);
-    expect(renderer!.root.findByProps({ className: "d-btn d-btn--primary coding-create" }).props.disabled).toBe(false);
+    expect(generateButton().props.disabled).toBe(false);
   });
 
   test("a late policy response for an old identity is discarded", async () => {
     let release: (value: Response) => void = () => undefined;
     holdPolicy = new Promise<Response>((resolve) => { release = resolve; });
     await mount("leo@example.com");
-    const firstCalls = policyCalls;
-
-    // 换账号：必须重新读取，旧回包不得决定新身份的可用性。
+    const first = policyCalls;
     await act(async () => {
       renderer!.update(
         <LocaleProvider>
@@ -206,48 +234,17 @@ describe("policy gating", () => {
       );
     });
     await settle();
-    expect(policyCalls).toBeGreaterThan(firstCalls);
-
+    expect(policyCalls).toBeGreaterThan(first);
     await act(async () => {
       release(new Response(JSON.stringify({ can_manage: true, policy: { enabled: false, allow_write: false, allow_events: false, owner_mfa_enabled: true, updated_at: 1 } }), { status: 200, headers: { "content-type": "application/json" } }));
     });
     await settle();
-    // 旧回包被丢弃后，新请求仍是挂起状态，创建按钮不可用。
-    expect(renderer!.root.findByProps({ className: "d-btn d-btn--primary coding-create" }).props.disabled).toBe(true);
-  });
-});
-
-describe("typing", () => {
-  test("an invalid name while typing never crashes the page", async () => {
-    await mount();
-    const input = renderer!.root.findByProps({ className: "coding-agent-name" });
-    await act(async () => { input.props.onChange({ target: { value: "中文 名 字" } }); });
-    await settle();
-    // 显示用的指令回落到安全名字，页面仍可用。
-    expect(text()).toContain("commons_profile");
-    expect(renderer!.root.findByProps({ className: "d-btn d-btn--primary coding-create" })).toBeDefined();
-  });
-});
-
-describe("minting", () => {
-  test("a double click creates exactly one identity", async () => {
-    await mount();
-    const button = renderer!.root.findByProps({ className: "d-btn d-btn--primary coding-create" });
-    await act(async () => { void button.props.onClick(); void button.props.onClick(); });
-    await settle();
-    expect(createCalls).toBe(1);
-    expect(text()).toContain("--cli-only");
-  });
-
-  test("renders nothing credential-shaped before the user asks", async () => {
-    await mount();
-    expect(createCalls).toBe(0);
-    expect(text()).not.toContain("tok-secret");
+    expect(generateButton().props.disabled).toBe(true);
   });
 });
 
 describe("picker entry", () => {
-  test("shows the personal CLI path only when the host offers it", () => {
+  test("is generic, reachable only when offered, and opens the CLI path", () => {
     let opened = 0;
     act(() => {
       renderer = create(
@@ -257,6 +254,8 @@ describe("picker entry", () => {
       );
     });
     const tile = renderer!.root.findByProps({ "data-personal-cli": "1" });
+    expect(text()).toContain("Personal agent · CLI");
+    expect(text()).not.toContain("小豆");
     act(() => tile.props.onClick());
     expect(opened).toBe(1);
 

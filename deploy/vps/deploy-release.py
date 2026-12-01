@@ -262,6 +262,12 @@ def stage(archive, sha, new):
     for directory, _, _ in os.walk(dist):
         Path(directory).chmod(0o755)
     need(original == preserved_tree(new), "preserved_runtime_or_configuration_changed")
+    # This release enables the user-requested image host. Change exactly this
+    # non-secret var after proving the rest of the inherited configuration intact.
+    configuration = new / "worker/wrangler.json"
+    settings = json.loads(configuration.read_text())
+    settings.setdefault("vars", {})["IMAGE_HOST_PROVIDER"] = "scdn"
+    configuration.write_text(json.dumps(settings, indent=2) + "\n")
     need(sha.encode() in (new / "worker/index.js").read_bytes(), "worker_revision_not_embedded")
     return manifest, retained
 

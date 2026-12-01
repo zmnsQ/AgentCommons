@@ -1465,8 +1465,7 @@ export function App() {
         <LocalAgentCenter onClose={closeLocalAgentCenter} />
       )}
       {canSetHandle && me !== null && me.handle === null && !handleBannerDismissed && !settingsOpen && !localAgentCenterOpen && (
-        <p className="banner banner--yellow handle-banner" role="status">
-          <span className="handle-banner-text">{t("App.handle.banner")}</span>
+        <p className="banner handle-banner" role="status">
           <span className="handle-banner-actions">
             <button
               ref={handleBannerButtonRef}
@@ -1474,6 +1473,7 @@ export function App() {
               className="d-btn handle-banner-open"
               onClick={(event) => openSettings(event, "account", "handle-banner")}
             >
+              <span aria-hidden="true">@</span>
               {t("App.handle.bannerAction")}
             </button>
             <button

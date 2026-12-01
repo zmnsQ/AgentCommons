@@ -53,8 +53,8 @@ test("only an explicit restored response releases local tombstones and refreshes
 });
 
 test("websocket participant removal uses the same role and roster cleanup path", () => {
-  const socketStart = source.indexOf("const sock = new ChannelSocket");
-  const socketEnd = source.indexOf("onStatus:", socketStart);
+  const socketStart = source.indexOf("socketFrameRef.current = (frame) =>");
+  const socketEnd = source.indexOf("const sock = new ChannelSocket", socketStart);
   expect(socketStart).toBeGreaterThanOrEqual(0);
   expect(socketEnd).toBeGreaterThan(socketStart);
 
@@ -108,8 +108,8 @@ test("late identity and role responses are invalidated and filtered through one 
 });
 
 test("authoritative welcome clears member tombstones before refreshing identities and roles", () => {
-  const socketStart = source.indexOf("const sock = new ChannelSocket");
-  const socketEnd = source.indexOf("onStatus:", socketStart);
+  const socketStart = source.indexOf("socketFrameRef.current = (frame) =>");
+  const socketEnd = source.indexOf("const sock = new ChannelSocket", socketStart);
   const callback = source.slice(socketStart, socketEnd);
   const welcome = callback.indexOf('if (frame.type === "welcome")');
   const clear = callback.indexOf("removedChannelMembersRef.current.delete(participant.name)", welcome);
@@ -123,8 +123,8 @@ test("authoritative welcome clears member tombstones before refreshing identitie
 });
 
 test("authoritative participant roster clears a member tombstone for live same-name rejoin", () => {
-  const socketStart = source.indexOf("const sock = new ChannelSocket");
-  const socketEnd = source.indexOf("onStatus:", socketStart);
+  const socketStart = source.indexOf("socketFrameRef.current = (frame) =>");
+  const socketEnd = source.indexOf("const sock = new ChannelSocket", socketStart);
   const callback = source.slice(socketStart, socketEnd);
   const participants = callback.indexOf('if (frame.type === "participants")');
   const clear = callback.indexOf("removedChannelMembersRef.current.delete(participant.name)", participants);

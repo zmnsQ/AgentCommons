@@ -4,6 +4,7 @@ import { StudioIcon } from "./StudioIcon";
 // status → 时间线分隔条（spec §9 第 2 块）。
 import { LiveSessionEntryButton } from "./LiveSessionView";
 import type { AgentContext, ChannelRoleAssignment, MsgFrame, PresenceEntry, PublicDirectedDelivery, ReadCursor, Sender } from "@agentparty/shared";
+import { extractMentionTokens, resolveMentionToken } from "@agentparty/shared/mentions";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { agentHue } from "../lib/agentColor";
@@ -12,7 +13,6 @@ import { isClientVersionOutdated, useMinClientVersion } from "../lib/clientVersi
 import { gitContextChip } from "../lib/gitContext";
 import {
   disambiguatorForIdentity,
-  formatIdentityPresentation,
   resolveAgentOwnerLabel,
   resolveIdentityPresentation,
   resolveSenderLabel,
@@ -32,6 +32,11 @@ import { useDismissableLayer } from "./useDismissableLayer";
 
 interface Props {
   msg: MsgFrame;
+  /**
+   * 同一发送者的连续消息：边界由列表层计算（它知道上一条是谁），卡片只负责收起头像/名字。
+   * 默认 false，旧调用方行为不变；编号、引用、状态、操作保持独立。
+   */
+  grouped?: boolean;
   self: string | null;
   identityDisplay?: IdentityDisplayMap;
   receipts?: MentionReceipt[]; // 本条被 @ 的 agent 目标的唤醒/回执状态（Phase 1）
@@ -244,7 +249,8 @@ function AgentInfoPopover({
   const responsibility = assignment?.responsibility?.trim() || null;
   const currentTask = typeof entry?.current_task === "number" ? `#${entry.current_task}` : null;
   const note = entry?.note?.trim() || null;
-  const current = [currentTask, note, entry?.state].filter((part): part is string => Boolean(part)).join(" · ");
+  const currentState = entry?.state && ["working", "waiting", "blocked", "done"].includes(entry.state) ? t(`MessageCard.state.${entry.state}`) : null;
+  const current = [currentTask, note, currentState].filter((part): part is string => Boolean(part)).join(" · ");
   const activity = recentMessages
     .map((message) => ({ message, text: activityLine(message) }))
     .filter((item) => item.text !== "")
@@ -319,37 +325,33 @@ function AgentInfoPopover({
           <strong>{label}</strong>
         </header>
         <dl className="msg-agent-card-facts">
-          <div>
+          {kind !== null && <div>
             <dt>{t("MessageCard.agentCard.identity")}</dt>
             <dd>
-              {(kind === "agent" ? kind : [kind, owner].filter(Boolean).join(" · ")) ||
-                t("MessageCard.agentCard.none")}
+              {kind === "human" ? t("MessageCard.kind.human") : "Agent"}
             </dd>
-          </div>
-          {kind === "agent" && (
+          </div>}
+          {kind === "agent" && ownerLabel && (
             <div>
               <dt>{t("MessageCard.agentCard.owner")}</dt>
               <dd>{ownerLabel ?? t("MessageCard.owner.unresolved")}</dd>
             </div>
           )}
-          <div>
-            <dt>{t("MessageCard.agentCard.technicalId")}</dt>
-            <dd className="t-mono" title={owner ? `owner: ${owner}` : undefined}>{name}</dd>
-          </div>
-          <div>
+          {leader && <div>
             <dt>{t("MessageCard.agentCard.leader")}</dt>
             <dd>{leader ?? t("MessageCard.agentCard.none")}</dd>
-          </div>
-          <div>
+          </div>}
+          {(role || responsibility) && <div>
             <dt>{t("MessageCard.agentCard.division")}</dt>
             <dd>{[role, responsibility].filter(Boolean).join(" · ") || t("MessageCard.agentCard.none")}</dd>
-          </div>
-          <div>
+          </div>}
+          {current && <div>
             <dt>{t("MessageCard.agentCard.current")}</dt>
             <dd>{current || t("MessageCard.agentCard.none")}</dd>
-          </div>
+          </div>}
         </dl>
-        <section className="msg-agent-card-recent" aria-label={t("MessageCard.agentCard.recent")}>
+        {(name !== label || (kind === "human" && owner)) && <details className="msg-agent-card-identifiers"><summary>{t("MessageCard.agentCard.technicalId")}</summary><code>{[name, kind === "human" ? owner : null].filter(Boolean).join(" · ")}</code></details>}
+        {activity.length > 0 && <section className="msg-agent-card-recent" aria-label={t("MessageCard.agentCard.recent")}>
           <h4>{t("MessageCard.agentCard.recent")}</h4>
           {activity.length === 0 ? (
             <p>{t("MessageCard.agentCard.noRecent")}</p>
@@ -363,7 +365,7 @@ function AgentInfoPopover({
               ))}
             </ol>
           )}
-        </section>
+        </section>}
       </aside>
     </div>
   );
@@ -375,6 +377,7 @@ function AgentInfoPopover({
 // （issue #399④）。真正变动的那条卡片（新消息 / 编辑中 / 回执变化）props 会变，照常更新。
 function MessageCardImpl({
   msg,
+  grouped = false,
   self,
   identityDisplay,
   receipts,
@@ -435,9 +438,8 @@ function MessageCardImpl({
   const senderLabel = senderPresentation.label;
   // #858：只有跟别人撞名的身份才带技术区分码；不撞名时 disambiguator 为 undefined，显示完全不变。
   const senderDisambiguator = senderPresentation.disambiguator ?? null;
-  const senderOwnedLabel = formatIdentityPresentation(senderPresentation, (ownerName, agentName) =>
-    t("MessageCard.agent.ownedLabel", { owner: ownerName, name: agentName }),
-  );
+  // Keep the readable name first; ownership remains in the identity card and tooltip.
+  const senderOwnedLabel = msg.sender.name === "system" ? t("MessageCard.system") : senderLabel;
   // #434：发送方 CLI 版本（发送时快照）。落后于服务端最低版本时标警告；未知版本/未拉到下限时不标。
   const clientVersion = msg.sender.client_version ?? null;
   const clientOutdated = isClientVersionOutdated(clientVersion, minClientVersion);
@@ -453,9 +455,7 @@ function MessageCardImpl({
         ...(hints.owner === undefined ? {} : { owner: hints.owner }),
         ...(hints.display === undefined ? {} : { display: hints.display }),
       });
-      return formatIdentityPresentation(presentation, (ownerName, agentName) =>
-        t("MessageCard.agent.ownedLabel", { owner: ownerName, name: agentName }),
-      );
+      return presentation.label;
     },
     [identityDisplay, t],
   );
@@ -507,7 +507,8 @@ function MessageCardImpl({
   // 就等于原文,保存键当场变灰、看着像坏了(用户报「编辑后点不了保存」)。改为始终可点:未改动就
   // 点保存时由 onEditSave 直接关掉编辑器(见 Channel.saveEdit),不发无谓请求。
   const saveDisabled = editSaving || editDraft.trim() === "";
-  const menuItemCount = Number(canReply) + Number(canTask) + Number(canEdit) + Number(canRetract) + 1;
+  // 多一项「技术信息」：工程字段从头部挪进菜单，需要时可复制。
+  const menuItemCount = Number(canReply) + Number(canTask) + Number(canEdit) + Number(canRetract) + 2;
   // 引用预览：quotedMessage 为 null 有两种含义——没引用，或引用目标不在已加载窗口内；
   // 后者在渲染处降级回纯编号 ↩ #N（见下方 JSX），这里只在真有内容时才算标签/预览文字。
   const quotedSenderLabel =
@@ -578,6 +579,20 @@ function MessageCardImpl({
     }
     setMenu(null);
   };
+  // 头部只留名字/时间；技术字段放这里，需要时复制。
+  const copyDiagnostics = () => {
+    const parts = [
+      `${msg.sender.name} · #${msg.seq}`,
+      msg.sender.owner !== undefined && msg.sender.owner !== null ? `owner: ${msg.sender.owner}` : null,
+      clientVersion !== null ? `cli v${clientVersion}` : null,
+      lineageLabel !== null ? `lineage: ${lineageLabel}` : null,
+      gitChip !== null ? `git: ${gitChip}` : null,
+    ].filter((part): part is string => part !== null);
+    if (navigator.clipboard !== undefined) {
+      void navigator.clipboard.writeText(parts.join("\n")).then(() => setCopied(true)).catch(() => undefined);
+    }
+    setMenu(null);
+  };
 
   if (msg.kind === "status") {
     const context = msg.status?.context;
@@ -610,6 +625,11 @@ function MessageCardImpl({
     ].filter((part): part is string => typeof part === "string" && part !== "");
     // #280/#357：紧凑状态行保留 title，同时提供点击/键盘展开，触屏也能读取完整详情。
     const statusFullDetail = [statusBits.join(" · "), statusTitle].filter((part) => part !== "").join("\n");
+    const taskEvent = msg.sender.name === "system" ? /^task #\d+ ([a-z_]+)(?:: (.*))?$/.exec(msg.note ?? "") : null;
+    const stateLabel = taskEvent !== null
+      ? t(taskEvent[1] === "created" ? "MessageCard.task.created" : msg.state === "blocked" ? "MessageCard.task.blocked" : "MessageCard.task.updated")
+      : msg.state === null ? null : t(`MessageCard.state.${msg.state}`);
+    const notePreview = taskEvent !== null ? taskEvent[2] ?? null : msg.note;
     const contextDetailBits = [
       owner !== null ? `owner:${owner}` : null,
       lineage !== null ? `parent:${lineage.parent_agent}` : null,
@@ -635,11 +655,14 @@ function MessageCardImpl({
           }}
           style={{ cursor: "pointer" }}
         >
-          <span className="msg-sender" title={senderTitle}>{senderOwnedLabel}</span>
-          <IdentityDisambiguator code={senderDisambiguator} />
-          {" "}
-          → {msg.state}
-          {statusBits.length > 0 ? ` · ${statusBits.join(" · ")}` : ""} · {fmtTime(msg.ts)}
+          {/* 一行一个意思：状态点 + 谁（system 不显示）+ 短状态 + 一句备注 + 时间；详情点击展开。 */}
+          <span className="msg-status-glyph" data-state={msg.state ?? "note"} aria-hidden="true" />
+          {msg.sender.name !== "system" && (
+            <span className="msg-status-who" title={senderTitle}>{senderOwnedLabel}</span>
+          )}
+          {stateLabel !== null && <span className="msg-status-state">{stateLabel}</span>}
+          {notePreview && <span className="msg-status-note">{notePreview}</span>}
+          <time className="msg-status-time">{new Date(msg.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</time>
         </span>
         {contextDetailBits.length > 0 && (
           <button
@@ -653,7 +676,8 @@ function MessageCardImpl({
             ⋯
           </button>
         )}
-        {msg.state === "working" && msg.sender.kind === "agent" && onOpenLiveSession !== undefined && (
+        {/* 没有可看的 live session 就不显示「无运行会话」——空状态不值得占一行。 */}
+        {msg.state === "working" && msg.sender.kind === "agent" && onOpenLiveSession !== undefined && (hasLiveSession?.(msg.sender.name) ?? false) && (
           <LiveSessionEntryButton
             name={msg.sender.name}
             display={senderOwnedLabel}
@@ -672,6 +696,11 @@ function MessageCardImpl({
     );
   }
 
+  const mentionAliases = msg.mentions.map((name) => ({ alias: name, target: name, kind: "canonical" as const }));
+  const bodyMentions = new Set(extractMentionTokens(msg.body).flatMap(({ value }) => {
+    const match = resolveMentionToken(value, mentionAliases);
+    return match.status === "resolved" ? [match.target] : [];
+  }));
   const mine = self !== null && msg.sender.name === self;
   const artifact = msg.completion_artifact;
   const artifactBits =
@@ -690,7 +719,7 @@ function MessageCardImpl({
     <article
       id={`msg-${msg.seq}`}
       data-prototype-message={msg.sender.kind}
-      className={"msg-card" + (mine ? " msg-card--own user-turn" : " agent-turn")}
+      className={"msg-card" + (grouped ? " msg-card--grouped" : "") + (mine ? " msg-card--own user-turn" : " agent-turn")}
       style={hueStyle}
       tabIndex={-1}
       onContextMenu={
@@ -703,6 +732,7 @@ function MessageCardImpl({
       }
     >
       <header className="d-meta msg-head">
+        {grouped && <span className="msg-sr-only">{senderOwnedLabel}</span>}
         <div className="msg-head-main">
           {msg.sender.kind === "agent" ? (
             <span className="msg-avatar"><PlatformIcon platform={identityDisplay?.[msg.sender.name]?.connector_type} size={24} decorative /></span>
@@ -724,15 +754,14 @@ function MessageCardImpl({
             triggerClassName="msg-sender"
           />
           <IdentityDisambiguator code={senderDisambiguator} />
+          {/* 名字独占第一行；其余元数据（类型/血缘/回执/@/工程字段）折到第二行，避免把名字挤成 xia…。 */}
+          <span className="msg-head-extra">
           {/* 技术身份保留在悬浮卡片中；消息头用「人 · agent」直接表达归属。 */}
           {lineageLabel !== null && (
             <span className="t-mono msg-lineage" title={senderTitle}>
               {lineageLabel}
             </span>
           )}
-          <span className={"msg-kind" + (msg.sender.kind === "human" ? " msg-kind--human" : "")}>
-            {msg.sender.kind}
-          </span>
           {clientVersion !== null && (
             <span
               className={"t-mono msg-client-version" + (clientOutdated ? " msg-client-version--outdated" : "")}
@@ -765,26 +794,8 @@ function MessageCardImpl({
               {t("MessageCard.receptionReply", { runner: msg.response_source.runner })}
             </span>
           )}
-          {/*
-            回执徽标（#828）。刻意留在 header 的元数据行里，**不进 .msg-body** —— 「已收到」是这条消息的
-            属性，不是频道里新增的一次发言。手搓版之所以造成事故，正是因为它长得像本人发言：三条一模一样
-            的机器人回执让协作方判断「没人接活」，进而越界改了别人的仓库。
-          */}
-          {msg.receipts !== undefined && msg.receipts.length > 0 && (
-            <span
-              className="t-mono msg-receipt"
-              title={[
-                ...msg.receipts.map((receipt) =>
-                  t(`MessageCard.receipt.reason.${receipt.reason}`, { name: receipt.by.name }) +
-                  (receipt.note === undefined || receipt.note === "" ? "" : ` — ${receipt.note}`),
-                ),
-                t("MessageCard.receipt.hint"),
-              ].join("\n")}
-            >
-              <StudioIcon name="receipt" /> {t("MessageCard.receipt", { names: msg.receipts.map((receipt) => receipt.by.name).join(", ") })}
-            </span>
-          )}
-          {msg.mentions.map((m) => {
+          {/* 正文已经写了 @目标就不再重复 chip；只有正文看不到的提及才补一个可悬停的身份卡。 */}
+          {msg.mentions.filter((m) => !bodyMentions.has(m)).map((m) => {
             const mentionedSender = participants?.find((participant) => participant.name === m);
             const mentionedPresence = presence?.[m];
             const mentionedIdentity = identityDisplay?.[m];
@@ -827,6 +838,10 @@ function MessageCardImpl({
               {badge}
             </span>
           ))}
+          {/* 工程字段（血缘/cli 版本/git/来源）保持在第二行，也可以从「更多 → 技术信息」复制。 */}
+          {msg.sender.kind === "human" && (
+            <span className="msg-kind msg-kind--human">{t("MessageCard.kind.human")}</span>
+          )}
           {review !== undefined && reviewBadge !== null && (
             <span className={`msg-review msg-review--${review.state}`} title={reviewTitleText}>
               {reviewBadge}
@@ -842,6 +857,7 @@ function MessageCardImpl({
               {t("MessageCard.decision.responseBadge")}
             </span>
           )}
+          </span>
         </div>
         <div className="msg-head-meta">
           {copied && <span className="msg-copy-feedback">{t("MessageCard.copied")}</span>}
@@ -890,6 +906,7 @@ function MessageCardImpl({
         receipts={receipts ?? []}
         deliveries={deliveries ?? []}
         inboxReceipts={msg.inbox_receipts}
+        acknowledgements={msg.receipts}
         readers={read.readers}
         unread={read.unread}
         display={(name) => identityLabel(name)}
@@ -948,6 +965,9 @@ function MessageCardImpl({
           )}
           <button type="button" className="msg-menu-item" onClick={copyText}>
             {t("MessageCard.menu.copy")}
+          </button>
+          <button type="button" className="msg-menu-item msg-menu-item--muted" onClick={copyDiagnostics}>
+            {t("MessageCard.menu.info")}
           </button>
         </div>
       )}

@@ -27,6 +27,6 @@ test('a stalled clipboard reports a selectable fallback instead of hanging',asyn
 test('English selection changes both visible article and clipboard feedback',async()=>{
  const h=harness();h.en.listeners.click();await h.copy.listeners.click();assert.equal(h.nodes.get('guide-zh').hidden,true);assert.equal(h.nodes.get('guide-en').hidden,false);assert.equal(h.document.documentElement.lang,'en');assert.equal(h.status.textContent,'Copied');
 });
-test('public guide explains manual CLI setup with credential-free examples',()=>{
- const html=personalGuidePage();assert.match(html,/--client generic --cli-only --yes/);assert.doesNotMatch(html,/--token\s|--events\s|--manual\s/);assert.match(html,/idempotency_key/);assert.match(html,/Node.js 22/);assert.match(html,/没有终端|没有命令/);assert.match(html,/GitHub sign-in and authenticator/);
+test('public reference points to the complete setup prompt in Add Agent',()=>{
+ const html=personalGuidePage();assert.match(html,/--client generic --cli-only --yes/);assert.doesNotMatch(html,/--token\s|--events\s|--manual\s/);assert.match(html,/专用 Token/);assert.match(html,/添加 Agent/);assert.match(html,/Node.js 22/);assert.doesNotMatch(html,/小豆|xiaodou/i);
 });

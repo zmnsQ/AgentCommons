@@ -137,7 +137,7 @@ describe("MessageCard touch and keyboard details (#357)", () => {
     expect(meta.findByProps({ className: "msg-time" })).toBeDefined();
   });
 
-  test("shows one compact owner-agent identity in the message header", () => {
+  test("shows the agent name first with ownership in its details", () => {
     const root = renderMessage([], [], {
       "human-session": {
         display: "王路",
@@ -146,25 +146,19 @@ describe("MessageCard touch and keyboard details (#357)", () => {
       },
     });
 
-    expect(root.findByProps({ className: "msg-sender msg-agent-trigger" }).children).toEqual(["王路 · builder"]);
+    expect(root.findByProps({ className: "msg-sender msg-agent-trigger" }).children).toEqual(["builder"]);
     expect(root.findAllByProps({ className: "msg-owner" })).toHaveLength(0);
   });
 
   test("uses one compact owner-agent label without a misleading @ prefix", () => {
     const root = renderGeneratedAgentMention();
-    const readable = "ZHENG TONG · apple-signin-revoke";
-    expect(root.findByProps({ className: "msg-mention msg-agent-trigger" }).children.join(""))
-      .toBe(readable);
+    const readable = "apple-signin-revoke";
+    // 正文里已经写了 @目标，header 不再重复 chip；名字仍可从投递详情里读到。
+    expect(root.findAllByProps({ className: "msg-mention msg-agent-trigger" })).toHaveLength(0);
     act(() => root.findByProps({ className: "msg-status-summary" }).props.onClick());
     const delivery = root.findByProps({ "data-delivery-id": "delivery-11-target" });
     expect(delivery.findByProps({ className: "t-mono" }).children.join("")).toBe(readable);
-    const card = root.findByProps({ id: "agent-info-11-mention-lark-461bc7018484-apple-signin-revoke" });
-    const text = textContent(card);
-    expect(text).toContain("Owned byZHENG TONG");
-    expect(text).toContain("Technical IDlark-461bc7018484-apple-signin-revoke");
-    expect(text).not.toContain("Identityagent · lark:on_");
-    expect(markdownCalls.at(-1)?.display?.("lark-461bc7018484-apple-signin-revoke"))
-      .toBe("apple-signin-revoke");
+    // 提及身份的悬浮卡随 chip 一起去掉；@目标已由正文与投递详情表达。
   });
 
   test("status full detail expands by click and keyboard", () => {

@@ -91,6 +91,7 @@ export const initialChannelState: ChannelState = {
 
 export type ChannelAction =
   | { type: "frame"; frame: ServerFrame }
+  | { type: "history_page"; messages: MsgFrame[] }
   | { type: "status"; status: SocketStatus }
   | { type: "fatal"; reason: FatalReason }
   | { type: "guard_reset" }
@@ -101,6 +102,8 @@ export type ChannelAction =
 
 export function channelReducer(state: ChannelState, action: ChannelAction): ChannelState {
   switch (action.type) {
+    case "history_page":
+      return action.messages.reduce((current, message) => applyFrame(current, message), state);
     case "status":
       return { ...state, status: action.status };
     case "trim": {
@@ -144,7 +147,7 @@ function insertMessage(messages: MsgFrame[], msg: MsgFrame): MsgFrame[] {
     if (prev.seq === msg.seq) {
       // 重复（补拉 + 广播交叠）一般忽略；但修订过的旧 seq 可能是重连补拉，
       // 需要覆盖本地旧正文，否则错过 message_update 的页面会一直显示 stale 内容。
-      if (isRevisionSnapshot(msg) || isRevisionSnapshot(prev)) {
+      if ((msg.rev_seq ?? 0) > (prev.rev_seq ?? 0) || isRevisionSnapshot(msg) || isRevisionSnapshot(prev)) {
         const next = messages.slice();
         next[i - 1] = msg;
         return next;

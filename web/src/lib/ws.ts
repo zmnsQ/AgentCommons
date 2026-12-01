@@ -103,7 +103,6 @@ export class ChannelSocket {
       this.backoff = BACKOFF_MIN_MS;
       this.lastFrameAt = Date.now(); // 看门狗基线：刚连上视为"此刻收到过帧"，避免首个周期误判死连接
       this.lastPingAt = 0; // 新连接尚无在途未答 ping
-      this.handlers.onStatus("open");
       // hello 等 welcome 到了再发（见 onmessage）：welcome.last_rev_seq 作 since_rev，
       // 服务端就不会把全部历史修订快照无条件重放进来——IM 窗口模式下，一条被编辑的
       // 远古消息会被插到窗口最前，导致上翻分页从它往下、中段历史永久跳过（review P1）。
@@ -161,6 +160,9 @@ export class ChannelSocket {
             ? { conversation_topics: "v1", conversation_topic_id: this.topicId }
             : {}),
         } as unknown as ClientFrame);
+        // Transport OPEN precedes the server welcome. Publish readiness only after hello so
+        // read receipts and composer actions triggered by onStatus cannot overtake it.
+        this.handlers.onStatus("open");
       }
       if ((frame.type === "msg" || frame.type === "status") && frame.seq > this.cursor) this.cursor = frame.seq;
       // 收到带 rev_seq 的修订快照（hello 补拉/live）或 live message_update 后推进 revCursor，
@@ -221,6 +223,7 @@ export class ChannelSocket {
   /** 帧发出去返回 true；连接没开返回 false（调用方决定提示） */
   send(frame: ClientFrame): boolean {
     if (this.ws === null || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (!this.helloSent && frame.type !== "hello" && frame.type !== "ping") return false;
     this.ws.send(JSON.stringify(frame));
     return true;
   }

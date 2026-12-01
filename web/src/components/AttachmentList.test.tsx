@@ -1,6 +1,7 @@
 // @ts-expect-error Bun executes this test, while the web tsconfig intentionally loads only Vite globals.
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import {LocaleProvider} from "../i18n/locale";
 import type { Attachment } from "@agentparty/shared";
 
 const signedUrl = "https://files.example.test/image.png?signature=test";
@@ -34,7 +35,7 @@ afterEach(() => {
 describe("AttachmentList image fallback", () => {
   test("falls back to the file download button when the signed image cannot render", async () => {
     await act(async () => {
-      renderer = create(<AttachmentList attachments={[image]} />);
+      renderer = create(<LocaleProvider><AttachmentList attachments={[image]} /></LocaleProvider>);
       await Promise.resolve();
     });
 
@@ -46,5 +47,43 @@ describe("AttachmentList image fallback", () => {
     const fallback = renderer!.root.findByProps({ className: "d-btn msg-attachment-file t-mono" });
     expect(fallback.props.title).toBe("image.png · 2.0 KB · download");
     expect(renderer!.root.findAllByType("img")).toHaveLength(0);
+  });
+});
+describe("AttachmentList lightbox", () => {
+  async function mountImage() {
+    await act(async () => {
+      renderer = create(<LocaleProvider><AttachmentList attachments={[image]} /></LocaleProvider>);
+      await Promise.resolve();
+    });
+    return renderer!;
+  }
+
+  test("a plain click opens the in-page viewer instead of navigating away", async () => {
+    const tree = await mountImage();
+    const link = tree.root.findByProps({ className: "msg-attachment-img" });
+    let prevented = false;
+    act(() => link.props.onClick({ preventDefault: () => { prevented = true; }, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false }));
+    expect(prevented).toBe(true);
+    const dialog = tree.root.findByProps({ className: "msg-lightbox" });
+    expect(dialog.props.role).toBe("dialog");
+    expect(tree.root.findByProps({ className: "msg-lightbox-img" }).props.src).toBe(signedUrl);
+  });
+
+  test("modifier clicks keep the browser's new-tab behaviour", async () => {
+    const tree = await mountImage();
+    const link = tree.root.findByProps({ className: "msg-attachment-img" });
+    let prevented = false;
+    act(() => link.props.onClick({ preventDefault: () => { prevented = true; }, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }));
+    expect(prevented).toBe(false);
+    expect(tree.root.findAll((node) => node.props.className === "msg-lightbox")).toHaveLength(0);
+  });
+
+  test("closing restores the inline thumbnail without reloading the image", async () => {
+    const tree = await mountImage();
+    const link = tree.root.findByProps({ className: "msg-attachment-img" });
+    act(() => link.props.onClick({ preventDefault: () => undefined, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false }));
+    act(() => tree.root.findByProps({ className: "msg-lightbox-close" }).props.onClick());
+    expect(tree.root.findAll((node) => node.props.className === "msg-lightbox")).toHaveLength(0);
+    expect(tree.root.findByProps({ className: "msg-attachment-img" })).toBeDefined();
   });
 });
