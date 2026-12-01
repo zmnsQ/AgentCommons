@@ -4,6 +4,7 @@ import { registerDict, type LocaleDict } from "../dict";
 // 只在渲染处过一遍；数据层与 CSS class 仍用原值。
 export const PresenceLabelsStrings: LocaleDict = {
   en: {
+    "PresenceLabel.state.online": "Online",
     "PresenceLabel.state.working": "working",
     "PresenceLabel.state.waiting": "waiting",
     "PresenceLabel.state.blocked": "blocked",
@@ -21,6 +22,7 @@ export const PresenceLabelsStrings: LocaleDict = {
     "PresenceLabel.lease.stale": "lease lapsed",
   },
   zh: {
+    "PresenceLabel.state.online": "在线",
     "PresenceLabel.state.working": "处理中",
     "PresenceLabel.state.waiting": "等待中",
     "PresenceLabel.state.blocked": "受阻",

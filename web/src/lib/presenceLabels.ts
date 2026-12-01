@@ -1,7 +1,7 @@
 import type { TFunc } from "../i18n/useT";
 import "../i18n/strings/PresenceLabels";
 
-const STATES: ReadonlySet<string> = new Set(["working", "waiting", "blocked", "done", "offline"]);
+const STATES: ReadonlySet<string> = new Set(["online", "working", "waiting", "blocked", "done", "offline"]);
 const RESIDENCIES: ReadonlySet<string> = new Set([
   "supervised", "daemon", "webhook", "episodic", "bare", "human_driven", "mixed", "unknown",
 ]);

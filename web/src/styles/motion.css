@@ -1,0 +1,178 @@
+/* Agent Commons · Motion System v3
+ * Loaded after every surface stylesheet. Owns all shared keyframes and the
+ * cross-cutting interaction feedback (press, hover lift, focus glow, entrance).
+ * Durations/curves come from tokens.css and collapse to 0 under reduced motion. */
+
+/* ---------------------------------------------------------------- keyframes */
+@keyframes ac-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ac-backdrop-in {
+  from { opacity: 0; backdrop-filter: blur(0); }
+  to { opacity: 1; }
+}
+
+/* Dialogs: rise + settle with a soft spring */
+@keyframes ac-modal-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.965); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Right-hand inspector drawers */
+@keyframes ac-drawer-in {
+  from { opacity: 0.4; transform: translateX(32px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* Left navigation drawer (mobile) */
+@keyframes ac-drawer-in-left {
+  from { opacity: 0.4; transform: translateX(-32px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* Bottom sheets (mobile) */
+@keyframes ac-sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+/* Popovers / menus: scale from their anchor */
+@keyframes ac-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes ac-pop-up {
+  from { opacity: 0; transform: translateY(4px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* New content arriving in a list or stream */
+@keyframes ac-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Panel body content cross-fade when switching tabs/sections */
+@keyframes ac-content-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes ac-shimmer {
+  from { background-position: 150% 0; }
+  to { background-position: -50% 0; }
+}
+
+@keyframes ac-ping {
+  0% { transform: scale(1); opacity: 0.55; }
+  80%, 100% { transform: scale(2.4); opacity: 0; }
+}
+
+@keyframes ac-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ac-flash {
+  0% { box-shadow: 0 0 0 0 var(--ac-accent-glow); background-color: var(--ac-accent-soft); }
+  100% { box-shadow: 0 0 0 6px transparent; }
+}
+
+/* ------------------------------------------------------ overlay entrances */
+:root :is(
+  .conversation-details-scrim,
+  .agent-join-scrim,
+  .desktop-install-overlay,
+  .channel-panel-scrim,
+  .settings-overlay,
+  .mobile-groups-scrim,
+  .mobile-channel-menu-scrim,
+  .onboarding-backdrop
+) {
+  backdrop-filter: blur(6px) saturate(120%);
+  -webkit-backdrop-filter: blur(6px) saturate(120%);
+  animation: ac-backdrop-in var(--ac-duration-base) var(--ac-ease-out) both;
+}
+
+:root :is(
+  .channel-panel-card,
+  .desktop-install-dialog,
+  .settings-panel,
+  .agent-join-card,
+  .studio-create-modal[open] .newchan-card,
+  .onboarding-card
+) {
+  animation: ac-modal-in var(--ac-duration-panel) var(--ac-ease-spring) both;
+  transform-origin: 50% 40%;
+}
+
+:root .conversation-details-panel {
+  animation: ac-drawer-in var(--ac-duration-panel) var(--ac-ease-out) both;
+}
+
+:root .mobile-groups-drawer {
+  animation: ac-drawer-in-left var(--ac-duration-panel) var(--ac-ease-out) both;
+}
+
+:root .mobile-channel-menu-sheet {
+  animation: ac-sheet-up var(--ac-duration-panel) var(--ac-ease-out) both;
+}
+
+:root :is(.msg-menu, .prototype-rail-popover, .topic-panel) {
+  animation: ac-pop-in var(--ac-duration-fast) var(--ac-ease-out) both;
+  transform-origin: top right;
+}
+
+:root .studio-create-modal::backdrop {
+  backdrop-filter: blur(6px) saturate(120%);
+  animation: ac-fade-in var(--ac-duration-base) var(--ac-ease-out) both;
+}
+
+/* --------------------------------------------------------- press feedback */
+:root :is(
+  .d-btn,
+  .d-pill,
+  .header-action-btn,
+  .invite-button,
+  .composer-send,
+  .composer-more,
+  .chan-cat-btn,
+  .settings-theme-btn,
+  .discover-link,
+  .sidebar-icon-button,
+  .workspace-nav-toggle
+):not(:disabled):active {
+  transform: scale(0.97);
+  transition-duration: var(--ac-duration-press);
+}
+
+/* -------------------------------------------------------------- skeletons */
+:root .ac-skeleton,
+:root .msg-skeleton-avatar,
+:root .msg-skeleton-lines > * {
+  background: linear-gradient(90deg, var(--ac-hover) 0%, var(--ac-hover-strong) 50%, var(--ac-hover) 100%);
+  background-size: 200% 100%;
+  animation: ac-shimmer 1.6s var(--ac-ease-in-out) infinite;
+}
+
+/* -------------------------------------------------------- live indicators */
+:root .ac-live-dot {
+  position: relative;
+}
+
+:root .ac-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: inherit;
+  animation: ac-ping 2s var(--ac-ease-out) infinite;
+}
+
+/* ------------------------------------------------------- reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  :root .ac-live-dot::after { animation: none; }
+  :root :is(.ac-skeleton, .msg-skeleton-avatar, .msg-skeleton-lines > *) { animation: none; }
+}

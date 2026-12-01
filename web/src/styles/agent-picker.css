@@ -46,26 +46,31 @@
 }
 .agent-platform-tile {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) 14px;
+  grid-template-columns: 32px minmax(0, 1fr) 14px;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   min-height: 68px;
   min-width: 0;
-  padding: 11px 12px;
+  padding: 12px 13px;
   text-align: left;
   border: 1px solid var(--t-border);
   border-radius: var(--ac-radius-md);
   background: var(--ac-surface-1);
   color: var(--t-text);
+  box-shadow: var(--ac-highlight);
   cursor: pointer;
   font: inherit;
-  transition: border-color var(--ac-duration-fast) var(--ac-ease-out), background var(--ac-duration-fast) var(--ac-ease-out);
+  transition:
+    border-color var(--ac-duration-fast) var(--ac-ease-standard),
+    background-color var(--ac-duration-fast) var(--ac-ease-standard),
+    box-shadow var(--ac-duration-fast) var(--ac-ease-standard),
+    transform var(--ac-duration-press) var(--ac-ease-standard);
 }
-.agent-platform-tile > .provider-mark { width: 30px; height: 30px; }
+.agent-platform-tile > .provider-mark { width: 32px; height: 32px; }
 .agent-platform-tile > .studio-icon { width: 14px; flex: none; color: var(--t-dim); transition: transform var(--ac-duration-fast) var(--ac-ease-out), color var(--ac-duration-fast) var(--ac-ease-out); }
-.agent-platform-tile:hover { border-color: var(--t-accent); background: var(--ac-accent-soft); }
-.agent-platform-tile:hover > .studio-icon { color: var(--t-accent); transform: translateX(2px); }
-.agent-platform-tile:active { transform: scale(0.99); }
+.agent-platform-tile:hover { border-color: var(--ac-accent-border); background: var(--ac-accent-soft); box-shadow: var(--ac-shadow-sm); }
+.agent-platform-tile:hover > .studio-icon { color: var(--t-link); transform: translateX(3px); }
+.agent-platform-tile:active { transform: scale(0.985); }
 .agent-platform-tile:disabled { opacity: .55; cursor: not-allowed; transform: none; }
 .agent-platform-locked {
   margin: 0;

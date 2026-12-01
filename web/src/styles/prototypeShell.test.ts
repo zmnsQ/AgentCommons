@@ -25,7 +25,7 @@ test("sidebar retains real tool actions and native disclosure without a permanen
 test("default root is dark and explicit doodle supplies the full shared light palette", () => {
   const dark = tokens.match(/:root,\s*:root\[data-theme="midnight"\]\s*\{([^}]+)\}/)![1]!;
   const light = tokens.match(/:root\[data-theme="doodle"\]\s*\{([^}]+)\}/)![1]!;
-  expect(dark).toContain("--ac-surface-0: #0c0d10");
+  expect(dark).toContain("--ac-surface-0: #111113");
   expect(light).toContain("--ac-surface-0: #ffffff");
   for (const name of [
     "t-bg",

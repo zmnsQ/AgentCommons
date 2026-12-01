@@ -68,7 +68,7 @@ export function PresenceDots({ channel }: { channel: ChannelInfo }) {
       {entries.map((p) => (
         <span
           key={p.name}
-          className={`d-dot d-dot--${p.state}`}
+          className={`d-dot d-dot--${p.state}${p.state === "working" ? " ac-live-dot" : ""}`}
           title={`${p.name} — ${zh ? (PRESENCE_STATE_ZH[p.state] ?? p.state) : p.state}`}
         />
       ))}
@@ -140,7 +140,23 @@ function ScopedChannelList({
   const { locale } = useLocale();
   const zh = locale === "zh";
   const [query, setQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const searchLabel = zh ? "搜索群组…" : "Search groups…";
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        const input = searchInputRef.current;
+        if (!input || input.offsetParent === null) return;
+        e.preventDefault();
+        input.focus();
+        input.select();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const matches = (c: ChannelInfo) =>
     [c.title, c.slug, c.topic].some((value) =>
       value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
@@ -194,12 +210,20 @@ function ScopedChannelList({
         <label className="prototype-sidebar-search">
           <StudioIcon name="search" size={14} />
           <input
+            ref={searchInputRef}
             type="search"
             aria-label={searchLabel}
             placeholder={searchLabel}
             value={query}
             onChange={(e) => setQuery(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                if (query) setQuery("");
+                else e.currentTarget.blur();
+              }
+            }}
           />
+          {!query && <kbd className="sidebar-search-kbd" aria-hidden="true">⌘K</kbd>}
         </label>
         {channels !== null && (
           <div className="chan-cat-switch" role="group" aria-label={zh ? "群组筛选" : "Group filter"}>

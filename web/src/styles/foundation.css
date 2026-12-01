@@ -96,11 +96,11 @@ button:disabled {
 /* Core Surface & Control Primitives */
 .d-card,
 .doodle-frame {
-  background: var(--t-panel2);
+  background: var(--ac-surface-2);
   border: 1px solid var(--t-border);
-  border-radius: var(--ac-radius-md);
+  border-radius: var(--ac-radius-lg);
   padding: 16px;
-  box-shadow: none;
+  box-shadow: var(--ac-highlight);
 }
 
 .d-btn,
@@ -110,23 +110,24 @@ button:disabled {
   justify-content: center;
   gap: 7px;
   position: relative;
-  min-height: 34px;
+  min-height: 32px;
   padding: 6px 12px;
   border: 1px solid var(--t-border);
   border-radius: var(--ac-radius-sm);
-  background: var(--t-panel2);
+  background: var(--ac-surface-2);
   color: var(--t-text);
   font-family: var(--t-sans);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.35;
   text-decoration: none;
-  box-shadow: none;
+  box-shadow: var(--ac-highlight);
   transform: none;
   transition:
     background-color var(--ac-duration-fast) var(--ac-ease-standard),
     border-color var(--ac-duration-fast) var(--ac-ease-standard),
     color var(--ac-duration-fast) var(--ac-ease-standard),
+    box-shadow var(--ac-duration-fast) var(--ac-ease-standard),
     transform var(--ac-duration-press) var(--ac-ease-standard);
 }
 
@@ -134,33 +135,36 @@ button:disabled {
 .d-pill:hover:not(:disabled) {
   background: var(--ac-hover-strong);
   border-color: var(--ac-border-strong);
-  box-shadow: none;
+  box-shadow: var(--ac-shadow-sm);
   transform: none;
 }
 
 .d-btn:active:not(:disabled),
 .d-pill:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.97);
   box-shadow: none;
 }
 
 .d-btn--primary {
-  background: var(--t-accent);
-  border-color: transparent;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--t-accent) 92%, #ffffff 8%), var(--t-accent));
+  border-color: color-mix(in srgb, var(--t-accent) 70%, #ffffff 18%);
   color: var(--t-accent-ink);
   font-weight: 550;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 1px color-mix(in srgb, var(--t-accent) 30%, transparent);
 }
 
 .d-btn--primary:hover:not(:disabled) {
-  background: var(--t-accent-hover);
-  border-color: transparent;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--t-accent-hover) 94%, #ffffff 6%), var(--t-accent-hover));
+  border-color: color-mix(in srgb, var(--t-accent-hover) 80%, #ffffff 20%);
   color: var(--t-accent-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 4px 14px -4px var(--ac-accent-glow);
 }
 
 .d-btn--danger {
   color: var(--t-red);
   background: var(--d-red-soft);
   border-color: color-mix(in srgb, var(--t-red) 28%, transparent);
+  box-shadow: none;
 }
 
 .d-btn--danger:hover:not(:disabled) {
@@ -172,12 +176,14 @@ button:disabled {
   border-color: transparent;
   background: transparent;
   color: var(--t-muted);
+  box-shadow: none;
 }
 
 .d-btn--ghost:hover:not(:disabled) {
   background: var(--ac-hover);
   border-color: transparent;
   color: var(--t-text);
+  box-shadow: none;
 }
 
 .d-pill.is-active {
@@ -189,7 +195,7 @@ button:disabled {
 
 .d-btn:disabled,
 .d-pill:disabled {
-  opacity: 0.45;
+  opacity: 0.42;
   box-shadow: none;
 }
 
@@ -198,17 +204,22 @@ button:disabled {
   padding: 7px 12px;
   border: 1px solid var(--t-border);
   border-radius: var(--ac-radius-sm);
-  background: var(--t-panel2);
+  background: var(--ac-surface-2);
   color: var(--t-text);
   font-family: var(--t-sans);
   font-size: 13.5px;
   line-height: 1.45;
-  transition: border-color var(--ac-duration-fast), box-shadow var(--ac-duration-fast);
+  transition: border-color var(--ac-duration-fast) var(--ac-ease-standard), box-shadow var(--ac-duration-fast) var(--ac-ease-standard), background-color var(--ac-duration-fast) var(--ac-ease-standard);
+}
+
+.d-input:hover:not(:focus):not(:disabled) {
+  border-color: var(--ac-border-strong);
 }
 
 .d-input:focus {
   outline: none;
   border-color: var(--t-accent);
+  background: var(--ac-surface-3);
   box-shadow: 0 0 0 3px var(--ac-focus);
 }
 
@@ -364,6 +375,7 @@ button:disabled {
   color: var(--t-link);
   font-weight: 550;
   text-decoration: none;
+  transition: background-color var(--ac-duration-fast) var(--ac-ease-standard);
 }
 
 .msg-body pre,
@@ -374,21 +386,21 @@ button:disabled {
 }
 
 .msg-body :not(pre) > code {
-  padding: 0.14em 0.4em;
+  padding: 0.14em 0.42em;
   border-radius: 5px;
-  font-size: 0.87em;
+  font-size: 0.86em;
   color: var(--t-text);
 }
 
 .msg-body pre {
-  margin: 0.75em 0;
+  margin: 0.8em 0;
   padding: 14px 16px;
-  border-radius: var(--ac-radius-md);
-  line-height: 1.6;
+  border-radius: var(--ac-radius-lg);
+  line-height: 1.62;
   font-size: 12.5px;
   overflow-x: auto;
   max-width: 100%;
-  box-shadow: none;
+  box-shadow: var(--ac-highlight);
 }
 
 .msg-body pre code {
@@ -399,35 +411,48 @@ button:disabled {
 }
 
 .msg-body blockquote {
-  margin: 0.75em 0;
-  padding: 8px 14px;
-  border-left: 3px solid var(--ac-accent-border);
-  background: var(--t-panel2);
-  border-radius: 0 var(--ac-radius-sm) var(--ac-radius-sm) 0;
+  margin: 0.8em 0;
+  padding: 10px 14px;
+  border-left: 2.5px solid var(--t-accent);
+  background: var(--ac-surface-2);
+  border-radius: 0 var(--ac-radius-md) var(--ac-radius-md) 0;
   color: var(--t-muted);
 }
 
 .msg-body table {
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   width: max-content;
   max-width: 100%;
-  margin: 0.75em 0;
+  margin: 0.8em 0;
   font-size: 13px;
   display: block;
   overflow-x: auto;
+  border: 1px solid var(--t-border);
+  border-radius: var(--ac-radius-md);
 }
 
 .msg-body th,
 .msg-body td {
-  padding: 7px 12px;
-  border: 1px solid var(--t-border);
+  padding: 8px 13px;
+  border-bottom: 1px solid var(--ac-border-subtle);
+  border-right: 1px solid var(--ac-border-subtle);
   text-align: left;
 }
 
+.msg-body tr:last-child td {
+  border-bottom: 0;
+}
+
+.msg-body :is(th, td):last-child {
+  border-right: 0;
+}
+
 .msg-body th {
-  background: var(--t-panel2);
+  background: var(--ac-surface-2);
   color: var(--t-text);
   font-weight: 600;
+  font-size: 12px;
 }
 
 .msg-body hr {

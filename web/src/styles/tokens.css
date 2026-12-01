@@ -1,17 +1,19 @@
-/* Agent Commons Studio 2.0 · Unified Design Tokens
+/* Agent Commons · Design Tokens v3 — "Calm · Precise · Alive"
  * Single source of truth for Web, Tauri Desktop, and script-free OAuth pages.
- * Theme IDs ("midnight" = Dark, "doodle" = Light) are preserved for user settings compatibility. */
+ * Theme IDs ("midnight" = Dark, "doodle" = Light) are preserved for user settings compatibility.
+ * Variable names are a stable public contract (legacy --t-* / --d-* aliases included). */
 
 :root,
 :root[data-theme="midnight"] {
   color-scheme: dark;
 
-  /* 4-tier Obsidian Slate Elevation */
-  --ac-surface-0: #0c0d10;
-  --ac-surface-1: #111318;
-  --ac-surface-2: #171a21;
-  --ac-surface-3: #1e222b;
-  --ac-surface-elevated: #242935;
+  /* Graphite elevation — neutral, never blue-tinted.
+   * 1 = window frame & sidebar, 0 = main canvas, 2/3 = cards & raised, elevated = floating */
+  --ac-surface-0: #111113;
+  --ac-surface-1: #0a0a0c;
+  --ac-surface-2: #18181b;
+  --ac-surface-3: #1f1f23;
+  --ac-surface-elevated: #232327;
 
   /* Legacy & Semantic Aliases */
   --t-bg: var(--ac-surface-0);
@@ -21,71 +23,75 @@
   --scroll-track: transparent;
 
   /* Hairline Borders */
-  --ac-border: rgba(255, 255, 255, 0.085);
-  --ac-border-strong: rgba(255, 255, 255, 0.16);
-  --ac-border-subtle: rgba(255, 255, 255, 0.05);
+  --ac-border: rgba(255, 255, 255, 0.075);
+  --ac-border-strong: rgba(255, 255, 255, 0.14);
+  --ac-border-subtle: rgba(255, 255, 255, 0.045);
   --t-border: var(--ac-border);
   --t-faint: var(--ac-border);
 
   /* Ink Hierarchy */
-  --t-text: #f3f4f7;
-  --t-body: #cdd2dd;
-  --t-muted: #8b93a5;
-  --t-dim: #6e7688;
+  --t-text: #f4f4f5;
+  --t-body: #d4d4d8;
+  --t-muted: #a1a1aa;
+  --t-dim: #71717a;
   --d-ink: var(--t-text);
 
-  /* Signature Indigo-Cobalt Accent */
-  --t-accent: #7b88fa;
-  --t-accent-hover: #8f9bff;
+  /* Signature Iris Accent */
+  --t-accent: #7c7cff;
+  --t-accent-hover: #9393ff;
   --t-accent-ink: #ffffff;
-  --ac-accent-soft: rgba(123, 136, 250, 0.14);
-  --ac-accent-border: rgba(123, 136, 250, 0.34);
-  --t-link: #9aa6ff;
+  --ac-accent-soft: rgba(124, 124, 255, 0.14);
+  --ac-accent-border: rgba(124, 124, 255, 0.36);
+  --ac-accent-glow: rgba(124, 124, 255, 0.28);
+  --t-link: #a5a5ff;
 
   /* Semantic Status Palette */
-  --t-green: #34d399;
-  --d-green: #34d399;
-  --d-green-soft: rgba(52, 211, 153, 0.13);
+  --t-green: #3ecf8e;
+  --d-green: #3ecf8e;
+  --d-green-soft: rgba(62, 207, 142, 0.13);
   --t-red: #f87171;
   --d-red: #f87171;
   --d-red-soft: rgba(248, 113, 113, 0.13);
   --t-blue: #60a5fa;
   --d-blue: #60a5fa;
   --d-blue-soft: rgba(96, 165, 250, 0.13);
-  --d-amber: #fbbf24;
-  --d-amber-soft: rgba(251, 191, 36, 0.13);
-  --t-purple: #a78bfa;
-  --d-yellow: rgba(251, 191, 36, 0.12);
+  --d-amber: #f5b544;
+  --d-amber-soft: rgba(245, 181, 68, 0.13);
+  --t-purple: #b49cff;
+  --d-yellow: rgba(245, 181, 68, 0.12);
 
   /* Agent Deterministic Color Lightness */
-  --agent-l-name: 74%;
-  --agent-l-soft: 64%;
+  --agent-l-name: 76%;
+  --agent-l-soft: 66%;
 
   /* Own-Message & Code Surfaces */
-  --ac-own-bg: rgba(123, 136, 250, 0.085);
-  --ac-own-border: rgba(123, 136, 250, 0.2);
-  --ac-own-text: #f3f4f7;
-  --code-bg: #12151c;
-  --code-border: rgba(255, 255, 255, 0.09);
+  --ac-own-bg: rgba(124, 124, 255, 0.075);
+  --ac-own-border: rgba(124, 124, 255, 0.2);
+  --ac-own-text: #f4f4f5;
+  --code-bg: #0c0c0e;
+  --code-border: rgba(255, 255, 255, 0.08);
 
   /* Interactive States & Depth */
-  --ac-hover: rgba(255, 255, 255, 0.055);
-  --ac-hover-strong: rgba(255, 255, 255, 0.095);
-  --ac-focus: rgba(123, 136, 250, 0.32);
-  --d-shadow: rgba(0, 0, 0, 0.36);
-  --ac-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.03);
-  --ac-shadow-popover: 0 14px 40px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --ac-shadow-modal: 0 28px 84px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.09);
-  --ac-backdrop: rgba(5, 6, 9, 0.66);
+  --ac-hover: rgba(255, 255, 255, 0.05);
+  --ac-hover-strong: rgba(255, 255, 255, 0.085);
+  --ac-pressed: rgba(255, 255, 255, 0.11);
+  --ac-focus: rgba(124, 124, 255, 0.34);
+  --ac-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --d-shadow: rgba(0, 0, 0, 0.4);
+  --ac-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.035);
+  --ac-shadow-md: 0 6px 18px -6px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --ac-shadow-popover: 0 18px 48px -12px rgba(0, 0, 0, 0.66), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --ac-shadow-modal: 0 32px 96px -16px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --ac-backdrop: rgba(4, 4, 6, 0.62);
 }
 
 :root[data-theme="doodle"] {
   color-scheme: light;
 
-  /* 4-tier Crisp Alabaster / Porcelain Elevation */
+  /* Warm porcelain elevation */
   --ac-surface-0: #ffffff;
-  --ac-surface-1: #f5f6f9;
-  --ac-surface-2: #f8f9fc;
+  --ac-surface-1: #f4f4f2;
+  --ac-surface-2: #f7f7f6;
   --ac-surface-3: #ffffff;
   --ac-surface-elevated: #ffffff;
 
@@ -97,62 +103,66 @@
   --scroll-track: transparent;
 
   /* Hairline Borders */
-  --ac-border: rgba(15, 23, 42, 0.09);
-  --ac-border-strong: rgba(15, 23, 42, 0.17);
-  --ac-border-subtle: rgba(15, 23, 42, 0.05);
+  --ac-border: rgba(24, 24, 27, 0.085);
+  --ac-border-strong: rgba(24, 24, 27, 0.16);
+  --ac-border-subtle: rgba(24, 24, 27, 0.05);
   --t-border: var(--ac-border);
   --t-faint: var(--ac-border);
 
   /* Ink Hierarchy */
-  --t-text: #111318;
-  --t-body: #2d3442;
-  --t-muted: #5c6578;
-  --t-dim: #798296;
+  --t-text: #18181b;
+  --t-body: #3f3f46;
+  --t-muted: #62626b;
+  --t-dim: #8b8b94;
   --d-ink: var(--t-text);
 
-  /* Signature Cobalt-Indigo Accent */
-  --t-accent: #4f46e5;
-  --t-accent-hover: #4338ca;
+  /* Signature Iris Accent */
+  --t-accent: #5b57e6;
+  --t-accent-hover: #4a46d4;
   --t-accent-ink: #ffffff;
-  --ac-accent-soft: rgba(79, 70, 229, 0.08);
-  --ac-accent-border: rgba(79, 70, 229, 0.24);
-  --t-link: #4338ca;
+  --ac-accent-soft: rgba(91, 87, 230, 0.085);
+  --ac-accent-border: rgba(91, 87, 230, 0.26);
+  --ac-accent-glow: rgba(91, 87, 230, 0.2);
+  --t-link: #4a46d4;
 
   /* Semantic Status Palette */
-  --t-green: #059669;
-  --d-green: #059669;
-  --d-green-soft: rgba(5, 150, 105, 0.1);
-  --t-red: #dc2626;
-  --d-red: #dc2626;
-  --d-red-soft: rgba(220, 38, 38, 0.09);
+  --t-green: #0f9d63;
+  --d-green: #0f9d63;
+  --d-green-soft: rgba(15, 157, 99, 0.1);
+  --t-red: #dc2f2f;
+  --d-red: #dc2f2f;
+  --d-red-soft: rgba(220, 47, 47, 0.085);
   --t-blue: #2563eb;
   --d-blue: #2563eb;
-  --d-blue-soft: rgba(37, 99, 235, 0.09);
-  --d-amber: #d97706;
-  --d-amber-soft: rgba(217, 119, 6, 0.11);
+  --d-blue-soft: rgba(37, 99, 235, 0.085);
+  --d-amber: #c27707;
+  --d-amber-soft: rgba(194, 119, 7, 0.1);
   --t-purple: #7c3aed;
-  --d-yellow: #fef3c7;
+  --d-yellow: #fdf3d7;
 
   /* Agent Deterministic Color Lightness */
   --agent-l-name: 38%;
-  --agent-l-soft: 52%;
+  --agent-l-soft: 50%;
 
   /* Own-Message & Code Surfaces */
-  --ac-own-bg: rgba(79, 70, 229, 0.07);
-  --ac-own-border: rgba(79, 70, 229, 0.18);
-  --ac-own-text: #111318;
-  --code-bg: #f6f7fa;
-  --code-border: rgba(15, 23, 42, 0.09);
+  --ac-own-bg: rgba(91, 87, 230, 0.06);
+  --ac-own-border: rgba(91, 87, 230, 0.16);
+  --ac-own-text: #18181b;
+  --code-bg: #f7f7f6;
+  --code-border: rgba(24, 24, 27, 0.08);
 
   /* Interactive States & Depth */
-  --ac-hover: rgba(15, 23, 42, 0.045);
-  --ac-hover-strong: rgba(15, 23, 42, 0.08);
-  --ac-focus: rgba(79, 70, 229, 0.22);
-  --d-shadow: rgba(15, 23, 42, 0.08);
-  --ac-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.03);
-  --ac-shadow-popover: 0 12px 32px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.06);
-  --ac-shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.07);
-  --ac-backdrop: rgba(15, 23, 42, 0.36);
+  --ac-hover: rgba(24, 24, 27, 0.04);
+  --ac-hover-strong: rgba(24, 24, 27, 0.07);
+  --ac-pressed: rgba(24, 24, 27, 0.1);
+  --ac-focus: rgba(91, 87, 230, 0.24);
+  --ac-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --d-shadow: rgba(24, 24, 27, 0.08);
+  --ac-shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.06), 0 0 0 1px rgba(24, 24, 27, 0.05);
+  --ac-shadow-md: 0 6px 18px -6px rgba(24, 24, 27, 0.12), 0 0 0 1px rgba(24, 24, 27, 0.06);
+  --ac-shadow-popover: 0 16px 40px -10px rgba(24, 24, 27, 0.18), 0 0 0 1px rgba(24, 24, 27, 0.07);
+  --ac-shadow-modal: 0 28px 80px -16px rgba(24, 24, 27, 0.26), 0 0 0 1px rgba(24, 24, 27, 0.07);
+  --ac-backdrop: rgba(24, 24, 27, 0.32);
 }
 
 :root {
@@ -174,8 +184,8 @@
   /* Radii Ladder */
   --ac-radius-xs: 6px;
   --ac-radius-sm: 8px;
-  --ac-radius-md: 12px;
-  --ac-radius-lg: 16px;
+  --ac-radius-md: 10px;
+  --ac-radius-lg: 14px;
   --ac-radius-xl: 20px;
   --ac-radius-pill: 9999px;
 
@@ -187,23 +197,32 @@
   --ac-space-5: 20px;
   --ac-space-6: 24px;
   --ac-space-8: 32px;
-  --ac-sidebar-width: 268px;
-  --ac-navigation-width: 268px;
+  --ac-sidebar-width: 264px;
+  --ac-navigation-width: 264px;
   --ac-header-height: 56px;
   --ac-reading-width: 820px;
+  --ac-frame-gap: 8px;
 
-  /* Motion */
+  /* Motion — durations */
   --ac-duration-press: 90ms;
   --ac-duration-fast: 150ms;
-  --ac-duration-panel: 240ms;
-  --ac-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ac-duration-base: 200ms;
+  --ac-duration-panel: 280ms;
+  --ac-duration-slow: 420ms;
+  /* Motion — curves */
+  --ac-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ac-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ac-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ac-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ac-ease-spring: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001);
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --ac-duration-press: 0ms;
     --ac-duration-fast: 0ms;
+    --ac-duration-base: 0ms;
     --ac-duration-panel: 0ms;
+    --ac-duration-slow: 0ms;
   }
 }
