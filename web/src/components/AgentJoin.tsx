@@ -68,6 +68,7 @@ import { useDismissableLayer } from "./useDismissableLayer";
 import { useModalFocusTrap } from "./useModalFocusTrap";
 import "../i18n/strings/AgentJoin";
 import {CodingAgentSetup,type NativeCodingClient} from "./CodingAgentSetup";
+import {PersonalCliSetup} from "./PersonalCliSetup";
 import {AgentConnectionPicker,type CloudAgentChoice} from "./AgentConnectionPicker";
 import {InlineCloudSetup} from "./InlineCloudSetup";
 import type {GrokSubmissionSafety} from "../lib/grokSubmissionSafety";
@@ -352,6 +353,8 @@ export function AgentJoin({
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [localChosen,setLocalChosen]=useState(false);
   const [nativeClient,setNativeClient]=useState<NativeCodingClient|null>(null);
+  // 个人 Agent（小豆等）的纯 CLI 路径：与 MCP 并行，不经过 CodingAgentSetup。
+  const [personalCli,setPersonalCli]=useState(false);
   const [cloudProvider,setCloudProvider]=useState<CloudAgentChoice|null>(null);
   const [name, setName] = useState("");
   const [mintUnknown,setMintUnknown]=useState(false);
@@ -410,6 +413,7 @@ export function AgentJoin({
   const open = useCallback(() => {
     setLocalChosen(false);
     setNativeClient(null);
+    setPersonalCli(false);
     setCloudProvider(null);
     onActiveChange?.(true);
     setName(suggestName(namePrefix, slug));
@@ -951,10 +955,16 @@ export function AgentJoin({
                 setNativeClient(provider==="other"?"generic":provider);
                 setMode("interactive");
                 setLocalChosen(true);
-              }} /> : nativeClient!==null ? <CodingAgentSetup key={`${slug}:${accountKey}:${nativeClient}`} accountKey={accountKey} client={nativeClient} slug={slug} token={token} namePrefix={namePrefix}
+              }}
+              onPersonalCli={()=>{setPersonalCli(true);setLocalChosen(true);}} /> : personalCli ? <PersonalCliSetup accountKey={accountKey} slug={slug} token={token} namePrefix={namePrefix} canManageSecurity={canManageCloud===true}
+                onBack={()=>{setPersonalCli(false);setLocalChosen(false);}}/> : nativeClient!==null ? <CodingAgentSetup key={`${slug}:${accountKey}:${nativeClient}`} accountKey={accountKey} client={nativeClient} slug={slug} token={token} namePrefix={namePrefix}
                 onBack={()=>{setNativeClient(null);setLocalChosen(false);}}
                 onLegacy={nativeClient==="codebuddy"||nativeClient==="generic"?undefined:()=>setNativeClient(null)}/> : <>
             {onCloudConnect && <button className="d-btn" type="button" onClick={()=>setLocalChosen(false)}>{t("AgentConnect.back")}</button>}
+            {/* 不走选择页的入口（例如精简宿主）也要能发现个人 CLI：这里给一条同权重的路径。 */}
+            <button type="button" className="d-btn d-btn--ghost agent-join-personal-cli" onClick={()=>setPersonalCli(true)}>
+              {t("PersonalCli.entryTitle")}
+            </button>
             <p className="agent-join-lead">{t("AgentJoin.lead", { examples: "drawstyle-review, leo-debug" })}</p>
 
             <label className="agent-join-namerow">

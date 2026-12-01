@@ -4,6 +4,7 @@ import "../i18n/strings/Studio";
 import {useLocale} from "../i18n/locale";
 import {useT} from "../i18n/useT";
 import "../i18n/strings/AgentConnect";
+import "../i18n/strings/PersonalCli";
 import "../styles/agent-connect.css";
 import "../styles/agent-picker.css";
 
@@ -14,11 +15,13 @@ export type CodingAgentChoice=typeof CODING_AGENT_CHOICES[number];
 
 /** 1-click platform picker: selecting a tile opens its setup guide immediately
  * without minting credentials, authorizing accounts, or running a process. */
-export function AgentConnectionPicker({onCloud,onLocal,cloudDisabled=false}:{
+export function AgentConnectionPicker({onCloud,onLocal,cloudDisabled=false,onPersonalCli}:{
   onCloud:(provider:CloudAgentChoice)=>void;
   onLocal:(provider:CodingAgentChoice)=>void;
   /** Cloud agents need channel manage permission; keep them visible but honest. */
   cloudDisabled?: boolean;
+  /** 个人 Agent（小豆等）走纯 CLI：与 MCP 并行的一条独立入口，未提供时不渲染。 */
+  onPersonalCli?: ()=>void;
 }) {
   const t=useT();
   const {locale}=useLocale(),zh=locale==="zh";
@@ -52,7 +55,24 @@ export function AgentConnectionPicker({onCloud,onLocal,cloudDisabled=false}:{
       <h3>{t("AgentConnect.platformTitle")}</h3>
       <p>{t("AgentConnect.platformHint")}</p>
     </header>
-    <div className="agent-platform-categories">{category("coding")}{category("cloud")}</div>
+    <div className="agent-platform-categories">{category("coding")}{category("cloud")}
+      {onPersonalCli&&<section className="agent-platform-category" aria-label={t("PersonalCli.entryTitle")}>
+        <div className="agent-platform-category-head">
+          <h4>{t("PersonalCli.entryTitle")}</h4>
+          <span className="ac-chip ac-chip--accent">{t("PersonalCli.entryChip")}</span>
+        </div>
+        <div className="agent-platform-grid">
+          <button className="agent-platform-tile agent-platform-tile--personal" type="button" data-personal-cli="1" onClick={onPersonalCli}>
+            <span className="personal-cli-mark" aria-hidden="true">CLI</span>
+            <span className="agent-platform-copy">
+              <strong>{t("PersonalCli.entryTitle")}</strong>
+              <small>{t("PersonalCli.entryHint")}</small>
+            </span>
+            <StudioIcon name="arrow"/>
+          </button>
+        </div>
+      </section>}
+    </div>
     <details className="agent-team-flow">
       <summary>{t("AgentConnect.advancedFlow")}</summary>
       <p>{t("AgentConnect.coexist")}</p>

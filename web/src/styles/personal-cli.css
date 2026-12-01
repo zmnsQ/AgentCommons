@@ -1,0 +1,47 @@
+/* 个人 Agent（小豆等）的纯 CLI 接入：选择页入口 + 教程细节。 */
+.agent-platform-tile--personal {
+  grid-column: 1 / -1;
+  align-items: center;
+}
+
+.personal-cli-mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 2.25rem; height: 2.25rem; flex: none;
+  border-radius: var(--ac-radius-md);
+  background: var(--ac-surface-3); color: var(--ac-accent-border);
+  font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em;
+}
+
+.personal-cli-facts {
+  margin: var(--ac-space-2) 0 0; padding-left: 1.1rem;
+  display: flex; flex-direction: column; gap: 0.3rem;
+  font-size: 0.84rem; opacity: 0.85;
+}
+
+.personal-cli-guide--head { margin-top: var(--ac-space-2); padding: 0.35rem 0.65rem; font-size: 0.8rem; }
+
+.personal-cli-status {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--ac-space-2);
+  margin: var(--ac-space-2) 0; padding: 0.5rem 0.65rem;
+  border: 1px solid var(--ac-border-subtle); border-radius: var(--ac-radius-md);
+  background: var(--ac-surface-1); font-size: 0.84rem;
+}
+.personal-cli-status.is-blocked { border-color: var(--d-amber, #c69026); background: var(--d-amber-soft, #fdf3e0); color: var(--d-amber, #8a6100); }
+.personal-cli-policy-fix { margin-top: var(--ac-space-2); }
+.personal-cli-policy-fix .mcp-security { border: 0; padding: 0; background: transparent; }
+
+.personal-cli-guide {
+  display: inline-flex; align-items: center; gap: var(--ac-space-1);
+  align-self: flex-start; margin-top: var(--ac-space-2);
+  padding: 0.45rem 0.75rem; border-radius: var(--ac-radius-pill);
+  border: 1px solid var(--ac-accent-border); color: var(--ac-accent-border);
+  font-size: 0.85rem; text-decoration: none;
+}
+.personal-cli-guide:hover { background: var(--ac-accent-soft); }
+
+.personal-cli-setup .coding-step > p { max-width: var(--ac-reading-width); }
+
+@media (max-width: 720px) {
+  .personal-cli-mark { width: 2rem; height: 2rem; }
+  .personal-cli-guide { width: 100%; justify-content: center; }
+}

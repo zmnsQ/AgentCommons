@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Deploy one pinned, additive-schema release on the existing Commons VPS.
+"""Deploy one pinned release on the existing Commons VPS.
 
 Run as root: deploy-release.py SHA ARCHIVE_SHA256 /root/release.tar.gz
-BUILD.json must contain source_commit=SHA, ui_commit=SHA, schema_changed=true with the pinned topic migration,
+BUILD.json must contain source_commit=SHA, ui_commit=SHA, schema_changed=false
+with migrations=[], or schema_changed=true with the pinned topic migration,
 and files={archive-relative path: SHA256} for every file except BUILD.json.
 Only the pinned additive task-topic migration runs after a consistent backup.
 No credential changes, event/tunnel restarts, or data rollback occur.
@@ -32,9 +33,9 @@ import time
 
 BASE = Path("/opt/agentparty-commons")
 CURRENT = BASE / "current"
-OLD = BASE / "releases/agent-commons-web-1f46a92d9f38"
-OLD_WORKER = "1f46a92d9f380969f3e1c0984d45ac282fbcb77d"
-OLD_UI = "1f46a92d9f380969f3e1c0984d45ac282fbcb77d"
+OLD = BASE / "releases/agent-commons-web-9593163e8b71"
+OLD_WORKER = "9593163e8b71e2d3331bf355fb987e31db7b95b2"
+OLD_UI = "9593163e8b71e2d3331bf355fb987e31db7b95b2"
 STATE = Path("/var/lib/agentparty-commons/state")
 BACKUPS = Path("/var/backups/agentparty-commons")
 HOST = "https://agentparty.402887.xyz"
@@ -50,12 +51,12 @@ HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 HASHED_ASSET = re.compile(r".+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+\Z")
 MIGRATION = "worker/migrations/0056_conversation_task_scope.sql"
 REQUIRED = {
-    MIGRATION,
     "worker/index.js", "worker/index.js.map", "web/dist/index.html",
     "web/dist/commons-theme.css", "web/dist/commons-consent.css",
     "web/dist/third-party-notices.txt", "web/dist/brand/mark.png",
     "web/dist/brand/workspace.png", "web/dist/cli/manifest.json",
     "web/dist/cli/agentcommons.mjs",
+    "web/dist/cli/personal-agent.html", "web/dist/cli/personal-guide.js",
 }
 
 
@@ -211,7 +212,11 @@ def validate_package(archive, sha):
     need(files["BUILD.json"].size <= 4 * 1024 * 1024, "build_manifest_too_large")
     with archive.extractfile(files["BUILD.json"]) as stream:
         meta = json.load(stream)
-    need(isinstance(meta, dict) and meta.get("source_commit") == sha and meta.get("ui_commit") == sha and meta.get("schema_changed") is True and meta.get("migrations") == [MIGRATION], "build_identity_or_schema_mismatch")
+    need(isinstance(meta, dict) and meta.get("source_commit") == sha and meta.get("ui_commit") == sha, "build_identity_or_schema_mismatch")
+    if meta.get("schema_changed") is True:
+        need(meta.get("migrations") == [MIGRATION] and MIGRATION in files, "migration_payload_mismatch")
+    else:
+        need(meta.get("schema_changed") is False and meta.get("migrations") == [] and MIGRATION not in files, "unexpected_schema_payload")
     manifest = meta.get("files")
     need(isinstance(manifest, dict) and set(manifest) == set(files) - {"BUILD.json"}, "incomplete_manifest")
     need(all(isinstance(value, str) and HEX64.fullmatch(value) for value in manifest.values()), "invalid_manifest_checksum")
@@ -386,12 +391,13 @@ def main():
             need(digest(source) == expected_hash, "archive_changed_during_staging")
         pin_old()
         print("STAGED_AND_VERIFIED=" + sha, flush=True)
+        release_meta = json.loads((new / "BUILD.json").read_text())
         backup = Path(tempfile.mkdtemp(prefix="release-" + sha[:12] + "-", dir=BACKUPS))
         report = {"source_commit": sha, "archive_sha256": expected_hash, "previous_release": str(OLD),
                   "previous_worker_commit": OLD_WORKER, "previous_ui_commit": OLD_UI,
                   "new_release": str(new), "backup": str(backup / "state-before.tgz"),
                   "retained_assets": retained, "event_pid": event_pid, "tunnel_pid": tunnel_pid,
-                  "schema_changed": True, "migrations": [MIGRATION], "status": "staged",
+                  "schema_changed": release_meta["schema_changed"], "migrations": release_meta["migrations"], "status": "staged",
                   "snapshot_excludes": SNAPSHOT_EXCLUDES, "excluded_data_deleted": False}
         record(backup / "deployment.json", report)
         print("BACKUP=" + str(backup), flush=True)
@@ -417,8 +423,11 @@ def main():
             report.update(status="snapshot_complete", backup_sha256=file_hash(snapshot))
             record(backup / "deployment.json", report)
             print("CONSISTENT_STATE_SNAPSHOT_COMPLETE", flush=True)
-            migrate_topics(new, STATE)
-            report["migration_status"] = "verified"
+            if release_meta["schema_changed"]:
+                migrate_topics(new, STATE)
+                report["migration_status"] = "verified"
+            else:
+                report["migration_status"] = "not_required"
             record(backup / "deployment.json", report)
             switch(new)
             service("start", APP)
