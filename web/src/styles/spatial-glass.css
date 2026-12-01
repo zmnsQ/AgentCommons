@@ -994,7 +994,7 @@
   color: var(--t-link);
 }
 
-/* ---- Frosted Glass Overlays & Modals ---- */
+/* ---- Frosted Glass Overlays, Modals & Universal Input Contrast ---- */
 :root :is(
   .channel-panel-card,
   .settings-panel,
@@ -1005,10 +1005,281 @@
   .conversation-details-panel,
   .studio-create-modal
 ) {
-  background: var(--sg-glass-elevated);
-  backdrop-filter: blur(32px) saturate(185%);
-  -webkit-backdrop-filter: blur(32px) saturate(185%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--t-accent) 8%, var(--sg-glass-elevated)) 0%,
+    var(--sg-glass-elevated) 140px
+  );
+  backdrop-filter: blur(36px) saturate(190%);
+  -webkit-backdrop-filter: blur(36px) saturate(190%);
+  border: 1px solid var(--sg-border);
+  border-radius: 26px;
+  box-shadow: var(--ac-shadow-modal);
+}
+
+/* Unified translucent glass headers & circular glass close orbs (no dark slab cutouts) */
+:root :is(
+  .channel-panel-head,
+  .settings-head,
+  .conversation-details-panel > header
+) {
+  background: color-mix(in srgb, var(--sg-glass-card) 80%, transparent);
+  border-bottom: 1px solid var(--ac-border-subtle);
+  padding: 14px 22px;
+}
+
+:root .agent-join-card {
+  padding: 22px 26px 26px;
+}
+
+:root .agent-join-card-head {
+  padding-bottom: 15px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--ac-border-subtle);
+}
+
+:root :is(
+  .settings-close,
+  .agent-join-close,
+  .studio-close,
+  .conversation-details-panel > header button,
+  .channel-panel-head .channel-panel-close
+) {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--ac-border-subtle);
+  background: var(--sg-glass-card);
+  color: var(--t-muted);
+  box-shadow: var(--sg-specular-soft);
+  transition: background-color var(--ac-duration-fast) var(--ac-ease-standard), color var(--ac-duration-fast) var(--ac-ease-standard), border-color var(--ac-duration-fast) var(--ac-ease-standard);
+}
+
+:root :is(
+  .settings-close,
+  .agent-join-close,
+  .studio-close,
+  .conversation-details-panel > header button,
+  .channel-panel-head .channel-panel-close
+):hover {
+  background: var(--sg-glass-card-hover);
+  border-color: var(--sg-border-strong);
+  color: var(--t-text);
+}
+
+/* Settings & Sectioned Dialog: translucent glass nav + airy transparent content */
+:root .settings-nav {
+  background: color-mix(in srgb, var(--sg-glass-card) 55%, transparent);
+  border-right: 1px solid var(--ac-border-subtle);
+  padding: 16px 12px;
+}
+
+:root .settings-tab {
+  border-radius: 12px;
+  border: 1px solid transparent;
+}
+
+:root .settings-tab.is-active {
+  background: var(--sg-glass-card-hover);
+  border-color: var(--ac-accent-border);
+  box-shadow: 0 4px 16px -6px var(--ac-accent-glow), var(--sg-specular-soft);
+}
+
+:root .settings-content {
+  background: transparent;
+  padding: 24px 28px 30px;
+}
+
+:root .settings-section {
+  border-bottom-color: var(--ac-border-subtle);
+}
+
+:root .settings-theme-btn {
+  border-radius: 14px;
+  background: var(--sg-glass-card);
+  border: 1px solid var(--ac-border);
+  box-shadow: var(--sg-shadow-card);
+}
+
+:root .settings-theme-btn:hover {
+  background: var(--sg-glass-card-hover);
+  border-color: var(--sg-border-strong);
+}
+
+:root .settings-theme-btn.is-active {
+  background: var(--ac-accent-soft);
+  border-color: var(--ac-accent-border);
+  box-shadow: 0 6px 20px -8px var(--ac-accent-glow), var(--sg-specular);
+}
+
+/* Inner frosted glass cards across ALL modals (Tasks, Details, Files, Agent Detail, Create Group) */
+:root :is(
+  .conversation-details-content .presence-bar,
+  .conversation-tools-grid > .d-btn,
+  .task-ledger-panel .task-card,
+  .task-detail-section,
+  .task-detail-facts,
+  .task-detail-control-group,
+  .task-new-form,
+  .agent-detail-section,
+  .agentmanager-summary > div,
+  .agentmanager-list-item,
+  .agentmanager-detail,
+  .commons-file,
+  .commons-agent-card,
+  .commons-form,
+  .commons-empty,
+  .newchan-choice
+) {
+  background: var(--sg-glass-card);
+  border-color: var(--ac-border);
+  box-shadow: var(--sg-shadow-card);
+}
+
+:root :is(
+  .conversation-tools-grid > .d-btn,
+  .task-ledger-panel .task-card,
+  .commons-file,
+  .commons-agent-card,
+  .newchan-choice
+):hover {
+  background: var(--sg-glass-card-hover);
+  border-color: var(--sg-border-strong);
+}
+
+:root .newchan-choice {
+  border-radius: var(--ac-radius-pill);
+  padding: 7px 15px;
+}
+
+:root .newchan-choice.is-on {
+  background: var(--ac-accent-soft);
+  border-color: var(--ac-accent-border);
+  color: var(--t-link);
+  box-shadow: 0 4px 14px -6px var(--ac-accent-glow), var(--sg-specular-soft);
+}
+
+:root .studio-step-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--ac-accent-soft);
+  border: 1px solid var(--ac-accent-border);
+  box-shadow: 0 6px 18px -6px var(--ac-accent-glow), var(--sg-specular-soft);
+}
+
+:root .task-blog-chip {
+  background: var(--sg-glass-card);
+  border-color: var(--ac-border-subtle);
+}
+
+:root .task-blog-chip:hover {
+  background: var(--sg-glass-card-hover);
+}
+
+:root .task-blog-chip--on {
+  background: var(--ac-accent-soft);
+  border-color: var(--ac-accent-border);
+  box-shadow: 0 4px 14px -6px var(--ac-accent-glow);
+}
+
+:root .commons-search {
+  background: var(--sg-glass-input);
   border-color: var(--sg-border);
+  border-radius: 12px;
+  height: 38px;
+}
+
+/* Unified Aurora primary CTAs inside all modals */
+:root :is(
+  .agent-join-card,
+  .channel-panel-card,
+  .settings-panel,
+  .conversation-details-panel,
+  .studio-create-modal,
+  .desktop-install-dialog
+) :is(.d-btn--primary, .task-blog-new, .commons-primary) {
+  background: var(--sg-accent-grad);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: var(--t-accent-ink);
+  box-shadow: 0 4px 18px -4px var(--ac-accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+:root :is(
+  .agent-join-card,
+  .channel-panel-card,
+  .settings-panel,
+  .conversation-details-panel,
+  .studio-create-modal,
+  .desktop-install-dialog
+) :is(.d-btn--primary, .task-blog-new, .commons-primary):hover:not(:disabled) {
+  filter: brightness(1.07);
+  box-shadow: 0 6px 22px -4px var(--ac-accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+/* Universal High-Contrast Frosted Glass Inputs inside ALL overlays/modals
+ * Uses :where() so composite search inputs can cleanly override border/padding,
+ * while guaranteeing NO unstyled browser-default white input on dark themes. */
+:where(
+  .agent-join-card,
+  .channel-panel-card,
+  .settings-panel,
+  .conversation-details-panel,
+  .studio-create-modal,
+  .desktop-install-dialog
+) :where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]), textarea, select) {
+  background-color: var(--sg-glass-input);
+  color: var(--t-text);
+  caret-color: var(--t-accent);
+  border: 1px solid var(--sg-border);
+  border-radius: 12px;
+  padding: 9px 13px;
+  min-height: 40px;
+  font-family: var(--t-sans);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14);
+  transition: border-color var(--ac-duration-fast) var(--ac-ease-standard), box-shadow var(--ac-duration-fast) var(--ac-ease-standard), background-color var(--ac-duration-fast) var(--ac-ease-standard);
+}
+
+:where(
+  .agent-join-card,
+  .channel-panel-card,
+  .settings-panel,
+  .conversation-details-panel,
+  .studio-create-modal,
+  .desktop-install-dialog
+) :where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]), textarea, select):focus {
+  outline: none;
+  border-color: var(--t-accent);
+  background-color: var(--sg-glass-input);
+  color: var(--t-text);
+  box-shadow: 0 0 0 3px var(--ac-focus);
+}
+
+/* Keep composite search wrapper inner input borderless */
+:root .channel-panel-card .commons-hub .commons-search input[type="search"],
+:root .channel-panel-card .commons-hub .commons-search input[type="search"]:focus,
+:root .commons-hub .commons-search input[type="search"],
+:root .commons-hub .commons-search input[type="search"]:focus {
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+:root .coding-setup .coding-agent-name,
+:root .coding-setup .coding-agent-token {
+  font-family: var(--t-mono);
+}
+
+/* Subtle glass autofill override so Chrome never flashes harsh white/yellow on dark glass */
+:root:not([data-theme="doodle"]) :is(input, textarea, select):-webkit-autofill {
+  -webkit-text-fill-color: var(--t-text);
+  -webkit-box-shadow: 0 0 0 1000px #121626 inset;
+  caret-color: var(--t-accent);
 }
 
 .conversation-landing {
