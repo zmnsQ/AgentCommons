@@ -6,6 +6,8 @@ BUILD.json must contain source_commit=SHA, ui_commit=SHA, schema_changed=true wi
 and files={archive-relative path: SHA256} for every file except BUILD.json.
 Only the pinned additive task-topic migration runs after a consistent backup.
 No credential changes, event/tunnel restarts, or data rollback occur.
+The local Miniflare observability store is runtime trace data, not business state;
+it remains in place and is excluded from the stopped-service snapshot.
 """
 
 from pathlib import Path, PurePosixPath
@@ -42,6 +44,7 @@ EVENT = "agentparty-commons-events.service"
 TUNNEL = "agentparty-commons-tunnel.service"
 MAX_PACKAGE = 256 * 1024 * 1024
 MAX_EXPANDED = 512 * 1024 * 1024
+SNAPSHOT_EXCLUDES = ["state/v3/observability"]
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 HASHED_ASSET = re.compile(r".+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+\Z")
@@ -388,7 +391,8 @@ def main():
                   "previous_worker_commit": OLD_WORKER, "previous_ui_commit": OLD_UI,
                   "new_release": str(new), "backup": str(backup / "state-before.tgz"),
                   "retained_assets": retained, "event_pid": event_pid, "tunnel_pid": tunnel_pid,
-                  "schema_changed": True, "migrations": [MIGRATION], "status": "staged"}
+                  "schema_changed": True, "migrations": [MIGRATION], "status": "staged",
+                  "snapshot_excludes": SNAPSHOT_EXCLUDES, "excluded_data_deleted": False}
         record(backup / "deployment.json", report)
         print("BACKUP=" + str(backup), flush=True)
         stop_requested = False
@@ -398,8 +402,16 @@ def main():
             result = subprocess.run(["systemctl", "is-active", "--quiet", APP], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             need(result.returncode == 3, "application_not_fully_stopped")
             snapshot = backup / "state-before.tgz"
-            run(["tar", "--numeric-owner", "--acls", "--xattrs", "-czpf", str(snapshot), "-C", str(STATE.parent), STATE.name], timeout=300)
+            run(["tar", "--numeric-owner", "--acls", "--xattrs", "--use-compress-program=gzip -1",
+                 *["--exclude=" + path for path in SNAPSHOT_EXCLUDES],
+                 "-cpf", str(snapshot), "-C", str(STATE.parent), STATE.name], timeout=300)
             run(["tar", "-tzf", str(snapshot)], timeout=300)
+            with tarfile.open(snapshot, "r:gz") as saved_archive:
+                names = saved_archive.getnames()
+                need(not any(name == excluded or name.startswith(excluded + "/")
+                             for name in names for excluded in SNAPSHOT_EXCLUDES), "trace_store_in_snapshot")
+                need(any(name.startswith("state/v3/d1/") for name in names)
+                     and any(name.startswith("state/v3/do/") for name in names), "business_state_missing_in_snapshot")
             with snapshot.open("rb") as saved:
                 os.fsync(saved.fileno())
             report.update(status="snapshot_complete", backup_sha256=file_hash(snapshot))

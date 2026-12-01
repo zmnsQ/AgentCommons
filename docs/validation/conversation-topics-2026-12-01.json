@@ -1,0 +1,241 @@
+{
+  "release_commit": "9593163e8b71e2d3331bf355fb987e31db7b95b2",
+  "archive_sha256": "749577d57f783aabad54c89a52953f726cef8bd0df63a452cc78a1e238d7071c",
+  "test_counts": {
+    "worker": {
+      "files": 153,
+      "passed": 1317
+    },
+    "web": {
+      "files": 217,
+      "passed": 1889
+    },
+    "legacy_cli": {
+      "passed": 3255,
+      "skipped": 3
+    },
+    "native_cli": {
+      "passed": 26
+    }
+  },
+  "production": {
+    "origin": "https://agentparty.402887.xyz",
+    "release": "9593163e8b71e2d3331bf355fb987e31db7b95b2",
+    "channel": "qa-topics-9593163e",
+    "checks": [
+      "private scoped QA channel",
+      "topic list initialized",
+      "agent creation denied",
+      "readonly creation denied",
+      "unassigned message write/read",
+      "missing topic 404",
+      "invalid topic send 400",
+      "additive task schema create/update",
+      "MCP disabled policy 403",
+      "human legacy token rejected 401",
+      "archived channel write 410"
+    ],
+    "humanBrowserHappyPath": "pending genuine GitHub sign-in",
+    "mcpPolicyBypassed": false,
+    "realModelHostExecuted": false,
+    "qaChannelArchived": true,
+    "qaCredentialsRevoked": true,
+    "productionReadonlyUi": {
+      "messageVisible": true,
+      "unassignedSwitch": true,
+      "createTopicHidden": true,
+      "composerAbsent": true
+    }
+  },
+  "public_cli": {
+    "publicOrigin": "https://agentparty.402887.xyz",
+    "version": "0.3.0",
+    "installedSha256": "5c76e56e044a3108326f3ecf2ab7fd46f8cdb439d9992e65600319a907fed058",
+    "publicInstallerPassed": true,
+    "noHostMcpRegistration": true,
+    "actualRoundtripServer": "isolated local workerd + SQLite/D1",
+    "realModelHostExecuted": false,
+    "roundtrip": {
+      "server": "isolated local workerd + SQLite/D1",
+      "installedVersion": "0.3.0",
+      "cliOnly": true,
+      "topicA": "ct_da91cc42e7e74f2a9f07e16b21256890",
+      "topicB": "ct_45a12553502e473b9df201571e7b2433",
+      "requestSeq": 12,
+      "replySeq": 13,
+      "confirmationSeq": 14,
+      "taskId": 1,
+      "checks": [
+        "installed command",
+        "separate identities",
+        "topic scoped read",
+        "reply inheritance",
+        "idempotent retry",
+        "peer reply",
+        "task create/update",
+        "explicit delegation",
+        "cross topic rejection"
+      ],
+      "xiaodouHostExecuted": false
+    }
+  },
+  "trace_optimization": {
+    "before": {
+      "miniflare-wobs-trace-store/a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite": {
+        "bytes": 7661133824,
+        "mtime_ns": 1796101310193332573
+      },
+      "miniflare-wobs-trace-store/a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite-wal": {
+        "bytes": 6740352,
+        "mtime_ns": 1796101385471409039
+      },
+      "miniflare-wobs-trace-store/a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite-shm": {
+        "bytes": 32768,
+        "mtime_ns": 1796101384595384876
+      },
+      "miniflare-wobs-trace-store/metadata.sqlite-shm": {
+        "bytes": 32768,
+        "mtime_ns": 1796101211790618238
+      },
+      "miniflare-wobs-trace-store/metadata.sqlite": {
+        "bytes": 4096,
+        "mtime_ns": 1792573583968876077
+      },
+      "miniflare-wobs-trace-store/metadata.sqlite-wal": {
+        "bytes": 8272,
+        "mtime_ns": 1792573584116880165
+      }
+    },
+    "unrelated_pids_before": {
+      "agentparty-commons-events.service": "3853815",
+      "agentparty-commons-tunnel.service": "3421442"
+    },
+    "setting": "X_LOCAL_OBSERVABILITY=false",
+    "prior_trace_data_deleted": false,
+    "after_restart": {
+      "miniflare-wobs-trace-store/a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite": {
+        "bytes": 7661133824,
+        "mtime_ns": 1796101310193332573
+      },
+      "miniflare-wobs-trace-store/a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite-wal": {
+        "bytes": 6740352,
+        "mtime_ns": 1796101385471409039
+      },
+      "miniflare-wobs-trace-store/a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite-shm": {
+        "bytes": 32768,
+        "mtime_ns": 1796101384595384876
+      },
+      "miniflare-wobs-trace-store/metadata.sqlite-shm": {
+        "bytes": 32768,
+        "mtime_ns": 1796101211790618238
+      },
+      "miniflare-wobs-trace-store/metadata.sqlite": {
+        "bytes": 4096,
+        "mtime_ns": 1792573583968876077
+      },
+      "miniflare-wobs-trace-store/metadata.sqlite-wal": {
+        "bytes": 8272,
+        "mtime_ns": 1792573584116880165
+      }
+    },
+    "unrelated_pids_after": {
+      "agentparty-commons-events.service": "3853815",
+      "agentparty-commons-tunnel.service": "3421442"
+    },
+    "health": {
+      "ok": true,
+      "version": "0.2.275",
+      "commit": "9593163e8b71e2d3331bf355fb987e31db7b95b2",
+      "deployed_at": "2026-12-01T04:47:00.815347+00:00",
+      "product": "Agent Commons",
+      "author": "zmnsQ",
+      "project_source": "https://github.com/zmnsQ/AgentParty",
+      "original_project": {
+        "name": "AgentParty",
+        "author": "Guo Li / leeguoo",
+        "source": "https://github.com/leeguooooo/AgentParty",
+        "license": "BUSL-1.1"
+      }
+    },
+    "followup": {
+      "miniflare-wobs-trace-store/a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite": {
+        "bytes": 7661133824,
+        "mtime_ns": 1796101310193332573
+      },
+      "miniflare-wobs-trace-store/a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite-wal": {
+        "bytes": 6740352,
+        "mtime_ns": 1796101385471409039
+      },
+      "miniflare-wobs-trace-store/a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite-shm": {
+        "bytes": 32768,
+        "mtime_ns": 1796101384595384876
+      },
+      "miniflare-wobs-trace-store/metadata.sqlite-shm": {
+        "bytes": 32768,
+        "mtime_ns": 1796101211790618238
+      },
+      "miniflare-wobs-trace-store/metadata.sqlite": {
+        "bytes": 4096,
+        "mtime_ns": 1792573583968876077
+      },
+      "miniflare-wobs-trace-store/metadata.sqlite-wal": {
+        "bytes": 8272,
+        "mtime_ns": 1792573584116880165
+      }
+    },
+    "trace_files_unchanged": true,
+    "open_trace_handles": 0,
+    "runtime_flags": [
+      "X_LOCAL_OBSERVABILITY=false",
+      "X_LOCAL_OBSERVABILITY=false",
+      "X_LOCAL_OBSERVABILITY=false",
+      "X_LOCAL_OBSERVABILITY=false",
+      "X_LOCAL_OBSERVABILITY=false",
+      "X_LOCAL_OBSERVABILITY=false"
+    ]
+  },
+  "authorized_trace_cleanup": {
+    "authorization_event": "dc36fcadd0d24b3289535f4c77105a60",
+    "deleted_directory": "/var/lib/agentparty-commons/state/v3/observability/miniflare-wobs-trace-store",
+    "deleted_files": {
+      "a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite": 7661133824,
+      "a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite-wal": 6740352,
+      "a590acd76969f996ec6e4b599c3c09f58c283a76f2d61392b5d3046caf557602.sqlite-shm": 32768,
+      "metadata.sqlite-shm": 32768,
+      "metadata.sqlite": 4096,
+      "metadata.sqlite-wal": 8272
+    },
+    "deleted_logical_bytes": 7667952080,
+    "allocated_bytes_released": 7667965952,
+    "free_bytes_before": 18538803200,
+    "free_bytes_after": 26206773248,
+    "backup_retained": "/var/backups/agentparty-commons/release-9593163e8b71-4jis78hc/state-before.tgz",
+    "backup_sha256_verified": "09e5910b918ee41213121480bfbf7d52104441e3740b5fb0398efb98ad90db55",
+    "business_directories_preserved": [
+      "do",
+      "d1",
+      "r2",
+      "kv"
+    ],
+    "health": {
+      "ok": true,
+      "version": "0.2.275",
+      "commit": "9593163e8b71e2d3331bf355fb987e31db7b95b2",
+      "deployed_at": "2026-12-01T04:47:00.815347+00:00",
+      "product": "Agent Commons",
+      "author": "zmnsQ",
+      "project_source": "https://github.com/zmnsQ/AgentParty",
+      "original_project": {
+        "name": "AgentParty",
+        "author": "Guo Li / leeguoo",
+        "source": "https://github.com/leeguooooo/AgentParty",
+        "license": "BUSL-1.1"
+      }
+    }
+  },
+  "remaining_verification": [
+    "Real GitHub human production topic creation/edit/resume",
+    "Actual Xiaodou host collaboration",
+    "Updated legacy party runner binary not published"
+  ]
+}
