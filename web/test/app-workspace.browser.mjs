@@ -15,13 +15,46 @@ try {for(const viewport of [{width:1440,height:900},{width:390,height:844},{widt
   await page.locator('.stream #msg-3').waitFor();
   assert.equal(await page.locator('.stream article[data-prototype-message]').count(),3);
   if(viewport.width>=900){
-   await page.locator('.prototype-agent-avatar').first().waitFor();
-   assert.equal(await page.locator('.prototype-agent-avatar').count(),2,'Channel identities must reach real App sidebar');
-   await page.locator('.chan-pill').filter({hasText:'产品讨论'}).click();
+   const dock = page.locator('.spatial-top-dock');
+   const workbench = page.locator('.spatial-stage > .spatial-workbench');
+   await workbench.locator('.prototype-agent-avatar').first().waitFor();
+   assert.equal(await workbench.locator('.prototype-agent-avatar').count(), 2);
+   await page.keyboard.press('Control+k');
+   const switcher = page.locator('.spatial-switcher-panel');
+   await switcher.waitFor();
+   assert.ok(await switcher.getByRole('searchbox').evaluate(input => input === document.activeElement));
+   await switcher.getByRole('searchbox').fill('产品');
+   assert.equal(await switcher.locator('.chan-pill').count(), 1);
+   await page.keyboard.press('Escape');
+   await switcher.waitFor({state: 'hidden'});
+   assert.ok(await dock.locator('.spatial-dock-cmd').evaluate(button => button === document.activeElement));
+
+   const focus = page.locator('.conversation-header-actions button[aria-pressed]');
+   await focus.click();
+   await workbench.waitFor({state: 'hidden'});
+   await dock.locator('.chan-pill').filter({hasText:'产品讨论'}).click();
    await page.waitForURL('**/c/fixture-1');
    await page.locator('.stream #msg-3').waitFor();
+   assert.equal(await focus.getAttribute('aria-pressed'), 'true', 'Focus preference survives channel remount');
+   await focus.click();
+   await workbench.waitFor();
   } else {
-   assert.ok(await page.locator('.mobile-group-toggle').isVisible(),'Real WorkspaceShell mobile header');
+   assert.ok(await page.locator('.mobile-group-toggle').isVisible(), 'Real WorkspaceShell mobile header');
+   const trigger = page.locator('.header-workbench-mobile-btn');
+   await trigger.click();
+   const sheet = page.locator('.spatial-mobile-sheet');
+   await sheet.waitFor();
+   assert.equal(await sheet.locator('.sg-card').count(), 4);
+   await sheet.locator('.sg-task-item').first().waitFor();
+   await page.keyboard.press('Escape');
+   await sheet.waitFor({state: 'hidden'});
+   assert.ok(await trigger.evaluate(button => button === document.activeElement), 'Escape returns focus to workbench');
+   await trigger.click();
+   await sheet.locator('.sg-quick-tile').filter({hasText:'代码协作'}).click();
+   await page.locator('#commons-panel-repositories').waitFor();
+   assert.equal(await sheet.count(), 0, 'A workbench shortcut replaces the bottom sheet');
+   await page.keyboard.press('Escape');
+   await page.locator('#commons-panel-repositories').waitFor({state: 'hidden'});
   }
   const requests=await page.evaluate(()=>window.__APP_WORKSPACE_FIXTURE__.requests);
   assert.ok(requests.some(x=>x.endsWith('/identities')),'Real Channel must load identities');

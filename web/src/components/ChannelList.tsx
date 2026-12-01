@@ -1,14 +1,18 @@
 import { PlatformIcon } from "./PlatformIcon";
 // 左侧频道列表：频道名 + 最近一条消息 + 参与者状态点（spec §9 第 1 块）
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ChannelInfo } from "../lib/api";
 import { StudioIcon } from "./StudioIcon";
 import { useLocale } from "../i18n/locale";
 import { useT } from "../i18n/useT";
+import { ModalPortal } from "./ModalPortal";
+import { useModalFocusTrap } from "./useModalFocusTrap";
+import { isCompositionKey } from "../lib/compositionGuard";
 import "../i18n/strings/Home"; // 复用 "已归档 (N)" key，两处折叠开关文案一致
 import "../i18n/strings/App";
 
 interface Props {
+  variant?: "sidebar" | "dock";
   /** 服务器视图身份；切换实例时分类和归档展开状态必须从默认值重新开始。 */
   scopeKey: string;
   channels: ChannelInfo[] | null;
@@ -124,7 +128,7 @@ function ChannelPill({
   );
 }
 
-type ScopedProps = Omit<Props, "scopeKey">;
+type ScopedProps = Omit<Props, "scopeKey" | "variant">;
 
 function ScopedChannelList({
   channels,
@@ -136,7 +140,8 @@ function ScopedChannelList({
   onCreate,
   onConnect,
   onAgentSelect,
-}: ScopedProps) {
+  inSwitcher = false,
+}: ScopedProps & { inSwitcher?: boolean }) {
   const { locale } = useLocale();
   const zh = locale === "zh";
   const [query, setQuery] = useState("");
@@ -144,7 +149,7 @@ function ScopedChannelList({
   const searchLabel = zh ? "搜索群组…" : "Search groups…";
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (inSwitcher || typeof window === "undefined") return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         const input = searchInputRef.current;
@@ -156,7 +161,7 @@ function ScopedChannelList({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [inSwitcher]);
   const matches = (c: ChannelInfo) =>
     [c.title, c.slug, c.topic].some((value) =>
       value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
@@ -217,7 +222,11 @@ function ScopedChannelList({
             value={query}
             onChange={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") {
+              if (e.key === "Escape" && isCompositionKey(e)) {
+                e.preventDefault();
+                return;
+              }
+              if (!inSwitcher && e.key === "Escape") {
                 if (query) setQuery("");
                 else e.currentTarget.blur();
               }
@@ -248,6 +257,7 @@ function ScopedChannelList({
           <button
             type="button"
             className="sidebar-icon-button"
+            data-close-group-drawer
             aria-label={zh ? "创建群组" : "Create group"}
             title={zh ? "创建群组" : "Create group"}
             disabled={!onCreate}
@@ -326,6 +336,7 @@ function ScopedChannelList({
                   <button
                     type="button"
                     disabled={!onAgentSelect}
+                    data-close-group-drawer
                     onClick={() => onAgentSelect?.(agent.name)}
                     title={agent.name}
                   >
@@ -342,7 +353,7 @@ function ScopedChannelList({
         )}
 
         {onConnect && (
-          <button type="button" className="discover-link" onClick={onConnect}>
+          <button type="button" className="discover-link" data-close-group-drawer onClick={onConnect}>
             <StudioIcon name="plus" size={14} />
             <span>{zh ? "添加 Agent" : "Add Agent"}</span>
           </button>
@@ -352,6 +363,74 @@ function ScopedChannelList({
   );
 }
 
-export function ChannelList({ scopeKey, ...props }: Props) {
-  return <ScopedChannelList key={scopeKey} {...props} />;
+function ChannelDock(props: ScopedProps) {
+  const t = useT();
+  const { locale } = useLocale();
+  const zh = locale === "zh";
+  const label = zh ? "全部群组" : "All groups";
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const dialog = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useModalFocusTrap({ active: open, containerRef: dialog, returnFocusRef: trigger, onEscape: () => setOpen(false) });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.altKey || event.shiftKey || isCompositionKey(event)) return;
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      // Other dialogs own their keyboard input while open.
+      const modal = (event.target as HTMLElement | null)?.closest?.('dialog[open], [role="dialog"][aria-modal="true"]');
+      if (modal && modal !== dialog.current) return;
+      event.preventDefault();
+      setOpen(value => !value);
+    };
+    window.addEventListener?.("keydown", onKey);
+    return () => window.removeEventListener?.("keydown", onKey);
+  }, []);
+
+  function select<T extends unknown[]>(action: (...args: T) => void) {
+    return (...args: T) => {
+      setOpen(false);
+      action(...args);
+    };
+  }
+  return (
+    <nav className="spatial-dock-nav" aria-label={t("Home.channelsLabel")}>
+      <div className="spatial-dock-groups">
+        {props.channels?.filter(channel => channel.archived_at === null).map(channel => (
+          <button type="button" key={channel.slug}
+            className={"chan-pill spatial-group-pill" + (channel.slug === props.active ? " is-active" : "")}
+            aria-current={channel.slug === props.active ? "page" : undefined}
+            onClick={() => props.onOpen(channel.slug)}>
+            <PresenceDots channel={channel} />
+            <span className="chan-name">{channel.title ?? channel.slug}</span>
+          </button>
+        ))}
+      </div>
+      <button type="button" className="spatial-dock-icon-btn" aria-label={zh ? "创建群组" : "Create group"}
+        onClick={props.onCreate} disabled={!props.onCreate}><StudioIcon name="plus" size={15} /></button>
+      <button ref={trigger} type="button" className="spatial-dock-cmd" aria-expanded={open}
+        aria-controls={open ? id : undefined} aria-haspopup="dialog" onClick={() => setOpen(value => !value)}>
+        <StudioIcon name="search" size={13} /><span>{label}</span><kbd aria-hidden="true">⌘K</kbd>
+      </button>
+      {open && <ModalPortal>
+        <div className="spatial-switcher-backdrop" onClick={event => {
+          if (event.target === event.currentTarget) setOpen(false);
+        }}>
+          <div className="spatial-switcher-panel" ref={dialog} id={id} role="dialog"
+            aria-modal="true" aria-label={label} tabIndex={-1}>
+            <ScopedChannelList {...props} inSwitcher onOpen={select(props.onOpen)}
+              onCreate={props.onCreate && select(props.onCreate)}
+              onConnect={props.onConnect && select(props.onConnect)}
+              onAgentSelect={props.onAgentSelect && select(props.onAgentSelect)} />
+          </div>
+        </div>
+      </ModalPortal>}
+    </nav>
+  );
+}
+
+export function ChannelList({ scopeKey, variant = "sidebar", ...props }: Props) {
+  return variant === "dock" ? <ChannelDock key={scopeKey} {...props} /> : <ScopedChannelList key={scopeKey} {...props} />;
 }

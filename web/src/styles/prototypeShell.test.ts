@@ -11,7 +11,7 @@ const overlays = read("./overlays.css");
 const app = read("../App.tsx");
 const main = read("../main.tsx");
 
-test("sidebar retains real tool actions and native disclosure without a permanent rail", () => {
+test("navigation retains real tool actions and native disclosure without a permanent rail", () => {
   expect(app).not.toContain('className="prototype-rail-nav"');
   expect(app).toContain("workspace-account-controls");
   expect(app).toContain("prototype-rail-popover");
@@ -25,7 +25,7 @@ test("sidebar retains real tool actions and native disclosure without a permanen
 test("default root is dark and explicit doodle supplies the full shared light palette", () => {
   const dark = tokens.match(/:root,\s*:root\[data-theme="midnight"\]\s*\{([^}]+)\}/)![1]!;
   const light = tokens.match(/:root\[data-theme="doodle"\]\s*\{([^}]+)\}/)![1]!;
-  expect(dark).toContain("--ac-surface-0: #111113");
+  expect(dark).toContain("--ac-surface-0: #090b13");
   expect(light).toContain("--ac-surface-0: #ffffff");
   for (const name of [
     "t-bg",
@@ -45,6 +45,8 @@ test("default root is dark and explicit doodle supplies the full shared light pa
 });
 
 test("body portals receive public root surface tokens and Studio 2.0 layers load in order", () => {
+  expect(main.indexOf("styles/spatial-glass.css")).toBeGreaterThan(main.indexOf("styles/overlays.css"));
+  expect(read("./spatial-glass.css")).toContain("background: var(--sg-glass-pane)");
   expect(overlays).toContain(".conversation-details-panel");
   expect(overlays).toContain(".settings-panel");
   expect(overlays).toContain(".agent-join-card");

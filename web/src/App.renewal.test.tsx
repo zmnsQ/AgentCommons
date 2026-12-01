@@ -130,10 +130,6 @@ function classTokens(className: unknown): string[] {
 }
 
 /** 语义断言用：只看渲染树里是否存在某个 className 标记的节点，不看内部实现变量。 */
-function hasClassName(renderer: ReactTestRenderer, className: string): boolean {
-  return renderer.root.findAll((node) => classTokens(node.props.className).includes(className)).length > 0;
-}
-
 /**
  * 侧栏当前渲染的「真实频道」标题列表——特意排除建频道的"+"入口贴片（CreateChannel 组件也复用了
  * chan-pill / chan-name 这两个 class，但它是常驻的、跟 channels 是否加载无关，用 newchan-open
@@ -273,9 +269,8 @@ describe("App silent renewal keeps channels (#123)", () => {
     expect(channelTokens[channelTokens.length - 1]).toBe(refreshedA);
 
     // 关键观测窗口：第二次 listChannels 请求还没 resolve（deferred），但 UI 不能回到「清空后」的
-    // 状态——语义断言，只看渲染树的结构标记（chan-cat-switch / chan-pill 只在 channels!==null 时渲染），
+    // 状态——语义断言，只看渲染树的结构标记（已有频道的导航按钮及名称），
     // 不看 alive 这个实现变量。
-    expect(hasClassName(renderer!, "chan-cat-switch")).toBe(true);
     expect(channelPillTitles(renderer!)).toEqual(["general room"]);
 
     await act(async () => {
@@ -283,7 +278,6 @@ describe("App silent renewal keeps channels (#123)", () => {
     });
     await waitFor(() => channelPillTitles(renderer!)[0] === "general room v2");
 
-    expect(hasClassName(renderer!, "chan-cat-switch")).toBe(true);
     expect(channelPillTitles(renderer!)).toEqual(["general room v2"]);
   });
 
@@ -347,7 +341,7 @@ describe("App silent renewal keeps channels (#123)", () => {
     expect(channelPillTitles(renderer!)).toEqual(["B's room"]);
   });
 
-  test("direct channel load errors expose retry in the main area and sidebar", async () => {
+  test("direct channel load errors expose retry in the main area and group switcher", async () => {
     const token = jwt("user-a");
     localStorage.setItem("ap_token", token);
     location.pathname = "/c/general";
@@ -370,6 +364,8 @@ describe("App silent renewal keeps channels (#123)", () => {
     });
 
     await act(async () => { renderer = create(<LocaleProvider><App /></LocaleProvider>); });
+    await waitFor(() => renderer!.root.findAllByProps({className: "d-btn channels-retry"}).length === 1);
+    act(() => renderer!.root.findByProps({className: "spatial-dock-cmd"}).props.onClick());
     await waitFor(() => renderer!.root.findAll((node) => classTokens(node.props.className).includes("channels-retry")).length === 2);
 
     const retries = renderer!.root.findAll((node) => classTokens(node.props.className).includes("channels-retry"));

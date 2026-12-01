@@ -25,6 +25,10 @@ export interface ConversationHeaderProps {
   attentionCount?: number;
   onAttention?: () => void;
   connectionStatus?: string;
+  focusMode?: boolean;
+  onToggleFocusMode?: () => void;
+  onOpenMobileWorkbench?: () => void;
+  workbenchAttentionCount?: number;
 }
 
 export function ConversationHeader({
@@ -43,6 +47,10 @@ export function ConversationHeader({
   attentionCount = 0,
   onAttention,
   connectionStatus = "open",
+  focusMode = false,
+  onToggleFocusMode,
+  onOpenMobileWorkbench,
+  workbenchAttentionCount = 0,
 }: ConversationHeaderProps) {
   const { locale } = useLocale();
   const zh = locale === "zh";
@@ -195,6 +203,22 @@ export function ConversationHeader({
           </button>
         )}
 
+        {onToggleFocusMode && (
+          <button type="button" className="header-action-btn header-action-btn--desktop-only"
+            aria-pressed={focusMode} aria-label={zh ? "专注模式" : "Focus mode"}
+            title={focusMode ? (zh ? "显示工作台" : "Show workbench") : (zh ? "专注模式" : "Focus mode")}
+            onClick={onToggleFocusMode}>
+            <StudioIcon name="coordination" />
+            <span className="header-action-label">{focusMode ? (zh ? "工作台" : "Workbench") : (zh ? "专注" : "Focus")}</span>
+          </button>
+        )}
+        {onOpenMobileWorkbench && (
+          <button type="button" className="header-action-btn header-workbench-mobile-btn"
+            aria-haspopup="dialog" aria-label={zh ? "打开工作台" : "Open workbench"} onClick={onOpenMobileWorkbench}>
+            <StudioIcon name="coordination" />
+            {workbenchAttentionCount > 0 && <span className="header-action-badge header-action-badge--hot">{workbenchAttentionCount}</span>}
+          </button>
+        )}
         {hasQuickActions && (
           <button
             type="button"

@@ -13,13 +13,15 @@ beforeEach(()=>{
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:(key:string)=>key==='ap_locale'?'en':values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)}});
 });
 afterEach(()=>{act(()=>renderer?.unmount());renderer=null;for(const [key,old] of [['window',originalWindow],['localStorage',originalStorage]] as const){if(old)Object.defineProperty(globalThis,key,old);else Reflect.deleteProperty(globalThis,key);}});
-test('desktop has one small accessible collapse control and hides the controlled navigation',()=>{
- act(()=>{renderer=create(<LocaleProvider><WorkspaceShell route="one" navigation={<p>Real navigation</p>}><main>Conversation</main></WorkspaceShell></LocaleProvider>);});
- const root=renderer!.root,button=root.findByProps({'aria-controls':'workspace-navigation-content'});
- expect(root.findAllByProps({className:'workspace-nav-heading'})).toHaveLength(0);
- expect(button.props['aria-expanded']).toBe(true);
- act(()=>button.props.onClick());expect(button.props['aria-expanded']).toBe(false);expect(root.findByProps({id:'workspace-navigation-content'}).props.hidden).toBe(true);
- expect(values.get('commons.navigation.collapsed')).toBe('1');
+test('desktop mounts one top dock with group links and account actions',()=>{
+ act(()=>{renderer=create(<LocaleProvider><WorkspaceShell route="one" navigation={<p>Mobile groups</p>}
+   topNavigation={<nav>Desktop groups</nav>} navigationFooter={<button>Account</button>}><main>Conversation</main></WorkspaceShell></LocaleProvider>);});
+ const root=renderer!.root, header=root.findByType('header');
+ expect(header.props['aria-label']).toBe('Workspace navigation');
+ expect(header.findByType('nav').children).toEqual(['Desktop groups']);
+ expect(header.findByType('button').children).toEqual(['Account']);
+ expect(root.findAllByType('p')).toHaveLength(0);
+ expect(root.findByType('main').children).toEqual(['Conversation']);
 });
 test('mobile route has only icon trigger, no duplicate conversation title bar',()=>{
  compact=true;act(()=>{renderer=create(<LocaleProvider><ResponsiveSidebar activeSlug="one" title="Real group"><p>Navigation</p></ResponsiveSidebar></LocaleProvider>);});

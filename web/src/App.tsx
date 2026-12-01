@@ -1426,6 +1426,32 @@ export function App() {
       </header>
   );
 
+  const groupNavigation = (variant: "dock" | "sidebar") => (
+    <>
+      {desktop && !isShareMode() && (
+        <DesktopInvitePaste
+          activeOrigin={activeOrigin}
+          onParticipate={(code) => navigate(`/join/${code}`)}
+          onOpen={(s) => navigate(`/c/${s}`)}
+          onWatch={enterWatchInvite}
+        />
+      )}
+      <ChannelList
+        variant={variant}
+        scopeKey={activeOrigin}
+        onCreate={canCreate&&token!==null?()=>setCreateGroupRequest(v=>v+1):undefined}
+        onConnect={slug&&!isShareMode()&&me?.role==="human"&&currentChannel?.archived_at===null?()=>setWorkspaceAction(previous=>({id:(previous?.id??0)+1,slug,panel:"connect"})):undefined}
+        onAgentSelect={slug?(agent)=>setWorkspaceAction(previous=>({id:(previous?.id??0)+1,slug,panel:"team",agent})):undefined}
+        agents={rosterSnapshot?.scope===activeOrigin && rosterSnapshot.slug===slug ? rosterSnapshot.agents : []}
+        channels={channels}
+        active={slug}
+        error={listError}
+        onOpen={openChannel}
+        onRetry={reloadChannels}
+      />
+    </>
+  );
+
   return (
     <div className={"app prototype-native-workspace"+(slug!==null?" app--channel":"")}>
 
@@ -1488,35 +1514,13 @@ export function App() {
         </p>
       )}
       <WorkspaceShell route={slug} navigationError={listError} title={currentChannel?.title}
-        onBrandClick={() => { if (slug === null) navigate("/"); }}
+        onBrandClick={() => navigate("/")}
         mobileActions={accountControls} navigationFooter={accountControls}
-        navigation={<>
-          {canCreate && token !== null && (
-            <CreateChannel showTrigger={false} token={token} onCreated={onChannelCreated} requestOpen={createGroupRequest} />
-          )}
-          {/* 桌面版：贴网页邀请链接进入频道（#297）。桌面壳没地址栏，粘贴框把 /join 或 /c 链接
-              解析后走网页同款兑换——participate 走 /join/<code> 兑换 effect，watch 落分享态。 */}
-          {desktop && !isShareMode() && (
-            <DesktopInvitePaste
-              activeOrigin={activeOrigin}
-              onParticipate={(code) => navigate(`/join/${code}`)}
-              onOpen={(s) => navigate(`/c/${s}`)}
-              onWatch={enterWatchInvite}
-            />
-          )}
-          <ChannelList
-            scopeKey={activeOrigin}
-            onCreate={canCreate&&token!==null?()=>setCreateGroupRequest(v=>v+1):undefined}
-            onConnect={slug&&!isShareMode()&&me?.role==="human"&&currentChannel?.archived_at===null?()=>setWorkspaceAction(previous=>({id:(previous?.id??0)+1,slug,panel:"connect"})):undefined}
-            onAgentSelect={slug?(agent)=>setWorkspaceAction(previous=>({id:(previous?.id??0)+1,slug,panel:"team",agent})):undefined}
-            agents={rosterSnapshot?.scope===activeOrigin && rosterSnapshot.slug===slug ? rosterSnapshot.agents : []}
-            channels={channels}
-            active={slug}
-            error={listError}
-            onOpen={openChannel}
-            onRetry={reloadChannels}
-          />
-        </>}>
+        topNavigation={groupNavigation("dock")}
+        navigation={groupNavigation("sidebar")}>
+        {canCreate && token !== null && (
+          <CreateChannel showTrigger={false} token={token} onCreated={onChannelCreated} requestOpen={createGroupRequest} />
+        )}
         <main className="app-main">
           {routeNotFound ? (
             <p className="banner banner--red" role="alert">

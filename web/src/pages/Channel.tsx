@@ -1,3 +1,5 @@
+import { SpatialWorkbench, WorkbenchSheet } from "../components/SpatialWorkbench";
+import { useSpatialLayout } from "../lib/useSpatialLayout";
 import { continuesMessageGroup } from "../lib/messageGrouping";
 import { ChannelPanelModal } from "../components/channel/ChannelPanelModal";
 import { CharterBanner } from "../components/channel/CharterBanner";
@@ -341,7 +343,8 @@ export function ChannelPage({
   const [channelIdentities, setChannelIdentities] = useState<ChannelIdentity[]>([]);
   const [detailsOpen,setDetailsOpen]=useState(false);
   const [detailsRosterOpen,setDetailsRosterOpen]=useState(false);
-  const [workspaceFiles,setWorkspaceFiles]=useState(false);
+  const layout = useSpatialLayout();
+  const [workspaceTab, setWorkspaceTab] = useState<CollaborationView["tab"]>("files");
   const lastWorkspaceAction=useRef(0);
   // 主题视图：每人各选各的。scope 只决定「我这一屏看什么」，绝不决定消息归属。
   const topics = useConversationTopics({ token, slug, accountKey, enabled: !state.archived });
@@ -446,13 +449,13 @@ export function ChannelPage({
   const [cloudConnectTarget,setCloudConnectTarget]=useState<CloudAgentChoice|null>(null);
   const [activeAdminSurface, setActiveAdminSurface] = useState<AdminSurface | null>(null);
   const [agentManagerTarget, setAgentManagerTarget] = useState<string | null>(null);
-  type PanelLocation={key:string;details:boolean;panel:ChannelPanel|null;admin:AdminSurface|null;member:MemberDetailRoute|null;task:number|null;files:boolean;provider:CloudAgentChoice|null;manager:string|null;scroll:number};
+  type PanelLocation={key:string;details:boolean;panel:ChannelPanel|null;admin:AdminSurface|null;member:MemberDetailRoute|null;task:number|null;tab:CollaborationView["tab"];provider:CloudAgentChoice|null;manager:string|null;scroll:number};
   const [panelOrigins,setPanelOrigins]=useState<PanelLocation[]>([]);
   const panelOriginsRef=useRef(panelOrigins);panelOriginsRef.current=panelOrigins;
   const restorePanelScrollRef=useRef<PanelScrollRequest|null>(null);
   const stopPanelScrollRestoreRef=useRef<(()=>void)|null>(null);
   const panelLocationRef=useRef<PanelLocation|null>(null);
-  panelLocationRef.current=activePanel||activeAdminSurface||detailsOpen?{key:activePanel??activeAdminSurface??"details",details:detailsOpen,panel:activePanel,admin:activeAdminSurface,member:memberDetailRoute,task:selectedTaskId,files:workspaceFiles,provider:cloudConnectTarget,manager:agentManagerTarget,scroll:0}:null;
+  panelLocationRef.current=activePanel||activeAdminSurface||detailsOpen?{key:activePanel??activeAdminSurface??"details",details:detailsOpen,panel:activePanel,admin:activeAdminSurface,member:memberDetailRoute,task:selectedTaskId,tab:workspaceTab,provider:cloudConnectTarget,manager:agentManagerTarget,scroll:0}:null;
   const rememberPanelOrigin=useCallback((target:string)=>{
     const current=panelLocationRef.current;
     // An explicit navigation invalidates an older restoration even within the
@@ -1979,8 +1982,7 @@ export function ChannelPage({
     if(!workspaceAction||workspaceAction.id===lastWorkspaceAction.current)return;
     if(!workspaceActionReady(workspaceAction,{canConnect:canMintAgent&&accountKey!==null&&!state.archived,members:authoritativeMemberNames}))return;
     lastWorkspaceAction.current=workspaceAction.id;
-    setWorkspaceFiles(workspaceAction.panel==='files');
-    if(workspaceAction.panel==='files'){setCloudConnectTarget(null);collaborationViewMemory.current=null;}
+    if(workspaceAction.panel==='files'){setWorkspaceTab('files');setCloudConnectTarget(null);collaborationViewMemory.current=null;}
     if(workspaceAction.panel==='connect'){if(canMintAgent&&accountKey!==null&&!state.archived)setAdminSurface('agentJoin',true);return;}
     if(workspaceAction.agent){openTeamMember(workspaceAction.agent);return;}
     openPanel(workspaceAction.panel==='files'?'collaboration':workspaceAction.panel);
@@ -2012,7 +2014,7 @@ export function ChannelPage({
     stopPanelScrollRestoreRef.current?.();
     setPanelOrigins(remaining);
     setDetailsOpen(previous.details);
-    setWorkspaceFiles(previous.files);setCloudConnectTarget(previous.provider);
+    setWorkspaceTab(previous.tab);setCloudConnectTarget(previous.provider);
     setMemberDetailRoute(previous.member);setSelectedTaskId(previous.task);setAgentManagerTarget(previous.manager);
     setActiveAdminSurface(previous.admin);setActivePanel(previous.panel);
     restorePanelScrollRef.current={key:previous.key,top:previous.scroll,selector:previous.details?'.conversation-details-content':previous.admin==='agentTokens'?'.agentmanager-dialog .settings-content':previous.admin==='agentJoin'?'.agent-join-card':'.channel-panel-body'};
@@ -3198,88 +3200,38 @@ export function ChannelPage({
     </div>
   );
 
+  function openWorkspace(tab: "files" | "repositories") {
+    collaborationViewMemory.current = null;
+    setCloudConnectTarget(null);
+    setWorkspaceTab(tab);
+    openPanel("collaboration");
+  }
+
+  const addAgent = canMintAgent && accountKey !== null && !state.archived
+    ? () => setAdminSurface("agentJoin", true) : undefined;
+
+  function fromWorkbench<T extends unknown[]>(action: (...args: T) => void) {
+    return (...args: T) => {
+      layout.setSheetOpen(false);
+      action(...args);
+    };
+  }
+
+  const workbench = <SpatialWorkbench focus={channelFocus}
+    hostAttentionCount={hostBoardActionableInHeader ? hostBoardAttentionCount : 0}
+    focusPending={pendingDecisionsLoading && pendingDecisionData === null}
+    focusUnavailable={pendingDecisionsError !== null || tasksError !== null}
+    members={displayedChannelIdentities} onlineNames={memberOnlineNames} presence={state.presence}
+    tasks={tasks} taskOpenCount={taskOpenCount} tasksPending={tasksLoading} tasksError={tasksError}
+    connectionStatus={state.status} onOpenFocus={fromWorkbench(() => openPanel("focus"))}
+    onJumpSeq={fromWorkbench(jumpToMention)} onOpenTask={fromWorkbench(openFocusedTask)}
+    onOpenTasks={fromWorkbench(() => openPanel("tasks"))} onSelectAgent={fromWorkbench(openTeamMember)}
+    onAddAgent={addAgent && fromWorkbench(addAgent)} onOpenFiles={fromWorkbench(() => openWorkspace("files"))}
+    onOpenCode={fromWorkbench(() => openWorkspace("repositories"))} onOpenTeam={fromWorkbench(() => openPanel("team"))}
+    onOpenDetails={fromWorkbench(() => setDetailsOpen(true))} />;
+
   return (
     <div className="chan">
-      <ConversationHeader title={title?.trim()||slug} members={displayedChannelIdentities}
-        onDetails={()=>setDetailsOpen(true)} connectionStatus={state.status}
-        attentionCount={toasts.length} onAttention={()=>{const latest=toasts[toasts.length-1];if(latest)jumpToMention(latest.seq);}}
-        visibility={localVisibility}
-        onOpenTasks={() => openPanel("tasks")}
-        taskOpenCount={taskOpenCount}
-        taskAttentionCount={taskReviewCount + taskBlockedCount}
-        onOpenTeam={() => openPanel("team")}
-        onOpenCollaboration={() => { collaborationViewMemory.current = null; setCloudConnectTarget(null); setWorkspaceFiles(true); openPanel("collaboration"); }}
-        onOpenSearch={() => openPanel("search")}
-        searchActive={q !== "" || agentFilterActive || completionOnly}
-        onAddAgent={canMintAgent&&accountKey!==null&&!state.archived?()=>setAdminSurface("agentJoin",true):undefined}/>
-      {topics.error !== null && topics.listing === null && topicScope.kind !== "all" && (
-        // 用户已经选了具体主题：加载失败不能静默退回「全部」，否则私选视图会变成混合上下文。
-        <div className="channel-topic-error" role="alert">
-          <span>{t("Topics.loadPackFailed")}</span>
-          <button type="button" className="d-btn d-btn-ghost topic-inline-btn" onClick={() => void topics.reload()}>
-            {t("Topics.retry")}
-          </button>
-          <button type="button" className="d-btn d-btn-ghost topic-inline-btn" onClick={() => topics.selectScope({ kind: "all" })}>
-            {t("Topics.all")}
-          </button>
-        </div>
-      )}
-      {topics.listing !== null && !state.archived && (
-        <div className="channel-topic-bar">
-          <TopicSwitcher
-            canCreate={canWrite}
-            listing={topics.listing}
-            scope={topicScope}
-            loading={topics.loading}
-            error={topics.error}
-            onSelect={topics.selectScope}
-            onCreate={(title) => topics.create(title).then(() => undefined)}
-            onRename={topics.rename}
-            onSetStatus={topics.setStatus}
-            onRetry={() => void topics.reload()}
-            hasMore={topics.hasMore}
-            onLoadMore={topics.loadMore}
-            onSaveSummary={topics.saveSummary}
-            delegatableAgents={delegatableAgentNames}
-            onDelegate={delegateTopic}
-            onJumpToSeq={(seq) => void navigateToMessage(seq)}
-          />
-          {topicScope.kind === "topic" && topics.listing.unassigned.unread_count > 0 && (
-            <button type="button" className="topic-task-filter" onClick={() => topics.selectScope({ kind: "unassigned" })}>
-              {t("Topics.unassignedNotice")} ({topics.listing.unassigned.unread_count >= 100 ? "99+" : topics.listing.unassigned.unread_count})
-            </button>
-          )}
-          {topicScope.kind !== "all" && (
-            <button
-              type="button"
-              className="topic-task-filter"
-              aria-pressed={taskScopeOnly}
-              title={t("Topics.tasksScopedHint")}
-              onClick={() => setTaskScopeOnly((value) => !value)}
-            >
-              {taskScopeOnly ? t("Topics.tasksScoped") : t("Topics.tasksAll")}
-            </button>
-          )}
-        </div>
-      )}
-      {(channelFocus.waitingOnMe.length > 0 || hostBoardActionableInHeader) && (
-        <div className="channel-attention-strip">
-          <ChannelFocusBar
-            displayOf={name => resolveIdentityPresentation(name, identityDisplay).label}
-            focus={channelFocus}
-            decisionState={pendingDecisionLoadState}
-            supplementalOverview={hostBoardActionableInHeader ? {
-              label: hostBoardSummary,
-              attention: hostBoardAttentionCount > 0,
-            } : undefined}
-            viewerIsModerator={canModerate}
-            onOpenTask={openFocusedTask}
-            onJumpSeq={jumpToMention}
-            onOpenOverview={() => openPanel("focus")}
-            onRetryDecisions={() => void refreshPendingDecisions()}
-          />
-        </div>
-      )}
       <ConversationDetails suspended={detailsRosterOpen} open={detailsOpen} onClose={()=>setDetailsOpen(false)} restoreFocus={activePanel===null&&activeAdminSurface===null}>
       <PresenceBar
         onRosterOpenChange={setDetailsRosterOpen}
@@ -3385,12 +3337,7 @@ export function ChannelPage({
           <button
             type="button"
             className="d-btn chan-tool-btn"
-            onClick={() => {
-              collaborationViewMemory.current = null;
-              setCloudConnectTarget(null);
-              setWorkspaceFiles(true);
-              openPanel("collaboration");
-            }}
+            onClick={() => openWorkspace("files")}
           >
             <StudioIcon name="coordination"/><span>{t("Collab.title")}</span>
           </button>
@@ -3427,7 +3374,7 @@ export function ChannelPage({
                     canRunCloud={canWrite && !state.archived}
                     submissionSafety={submissionSafety}
                     dispatchScopeReady={accountKey !== null}
-                    onCloudConnect={provider=>{collaborationViewMemory.current=null;setWorkspaceFiles(false);setCloudConnectTarget(provider);openPanel("collaboration");}}
+                    onCloudConnect={provider=>{collaborationViewMemory.current=null;setWorkspaceTab("bridges");setCloudConnectTarget(provider);openPanel("collaboration");}}
                   />
                   <AgentTokens
                     slug={slug}
@@ -3443,7 +3390,7 @@ export function ChannelPage({
                     onNicknameSaved={nicknameSaved}
                     focusAgentName={agentManagerTarget}
                     onGuide={openJoinGuide}
-                    onOpenConnections={()=>{setWorkspaceFiles(false);setCloudConnectTarget("dot");openPanel("collaboration");}}
+                    onOpenConnections={()=>{setWorkspaceTab("bridges");setCloudConnectTarget("dot");openPanel("collaboration");}}
                     onlineNames={memberOnlineNames}
                   />
                 </div>
@@ -3484,45 +3431,6 @@ export function ChannelPage({
         />
       )}
 
-      {kickError !== null && <p className="banner banner--red">{kickError}</p>}
-      {pauseError !== null && <p className="banner banner--red">{pauseError}</p>}
-      {archiveError !== null && <p className="banner banner--red">{archiveError}</p>}
-      {activePanel !== "search" && messageNavigationError !== null && (
-        <p className="banner banner--yellow" role="alert">{messageNavigationError}</p>
-      )}
-      {messageViewRestore !== null && (
-        <aside className="banner banner--yellow" aria-live="polite">
-          {t("Channel.navigation.filtersRevealed")}{" "}
-          <button type="button" className="d-btn" onClick={restoreMessageView}>
-            {t("Channel.navigation.restoreFilters")}
-          </button>
-        </aside>
-      )}
-      {/* #662：owner 进入/刷新页面时，主动提醒名下跑着过时 CLI 的 agent，引导用接入包升级。
-          CTA 打开 AgentJoin 接入面板（复用 join-pack 生成）；只有能铸 agent 的 owner 才挂该面板，
-          故 onUpgrade 仅在 canMintAgent && accountKey!=null 时接线，否则退化为纯提醒（无升级按钮）。 */}
-      {!state.archived && (
-        <OutdatedAgentsNotice
-          presence={state.presence}
-          accountKey={accountKey}
-          onUpgrade={canMintAgent && accountKey !== null ? (agentName) => {
-            setAgentManagerTarget(agentName);
-            setAdminSurface("agentTokens", true);
-          } : undefined}
-        />
-      )}
-
-      {shouldShowCatchup(catchupDigest) && seenSeq !== null && (
-        <CatchupPanel
-          digest={catchupDigest}
-          seenSeq={seenSeq}
-          latestSeq={lastSeq}
-          onCaughtUp={onCaughtUp}
-          onJump={(seq) => {
-            void jumpToMention(seq);
-          }}
-        />
-      )}
       {activePanel !== null && (
         <ChannelPanelModal
           title={
@@ -3563,8 +3471,8 @@ export function ChannelPage({
         >
           {activePanel === "collaboration" && (
             <Suspense fallback={<p role="status">{t("Collab.loading")}</p>}>
-              <CollaborationHub key={`${slug}:${workspaceFiles?"files":"default"}`} token={token} slug={slug} archived={state.archived} onAuthFailed={onAuthFailed}
-                initialTab={workspaceFiles?"files":cloudConnectTarget?"bridges":undefined}
+              <CollaborationHub key={`${slug}:${workspaceTab}`} token={token} slug={slug} archived={state.archived} onAuthFailed={onAuthFailed}
+                initialTab={workspaceTab}
                 initialProvider={cloudConnectTarget??undefined} viewMemory={collaborationViewMemory} submissionSafety={submissionSafety} dispatchScopeReady={accountKey!==null} />
             </Suspense>
           )}
@@ -3779,6 +3687,131 @@ export function ChannelPage({
           {activePanel === "search" && searchContent}
         </ChannelPanelModal>
       )}
+      <div className={`spatial-stage${layout.focusMode && !layout.sheetLayout ? " is-focus-mode" : ""}`}>
+        <section className="spatial-chat-pane">
+      <ConversationHeader title={title?.trim()||slug} members={displayedChannelIdentities}
+        focusMode={layout.focusMode}
+        onToggleFocusMode={layout.sheetLayout ? undefined : layout.toggleFocusMode}
+        onOpenMobileWorkbench={layout.sheetLayout ? () => layout.setSheetOpen(true) : undefined}
+        workbenchAttentionCount={channelFocus.waitingOnMe.length || taskReviewCount + taskBlockedCount}
+        onDetails={()=>setDetailsOpen(true)} connectionStatus={state.status}
+        attentionCount={toasts.length} onAttention={()=>{const latest=toasts[toasts.length-1];if(latest)jumpToMention(latest.seq);}}
+        visibility={localVisibility}
+        onOpenTasks={() => openPanel("tasks")}
+        taskOpenCount={taskOpenCount}
+        taskAttentionCount={taskReviewCount + taskBlockedCount}
+        onOpenTeam={() => openPanel("team")}
+        onOpenCollaboration={() => openWorkspace("files")}
+        onOpenSearch={() => openPanel("search")}
+        searchActive={q !== "" || agentFilterActive || completionOnly}
+        onAddAgent={addAgent}/>
+      {topics.error !== null && topics.listing === null && topicScope.kind !== "all" && (
+        // 用户已经选了具体主题：加载失败不能静默退回「全部」，否则私选视图会变成混合上下文。
+        <div className="channel-topic-error" role="alert">
+          <span>{t("Topics.loadPackFailed")}</span>
+          <button type="button" className="d-btn d-btn-ghost topic-inline-btn" onClick={() => void topics.reload()}>
+            {t("Topics.retry")}
+          </button>
+          <button type="button" className="d-btn d-btn-ghost topic-inline-btn" onClick={() => topics.selectScope({ kind: "all" })}>
+            {t("Topics.all")}
+          </button>
+        </div>
+      )}
+      {topics.listing !== null && !state.archived && (
+        <div className="channel-topic-bar">
+          <TopicSwitcher
+            canCreate={canWrite}
+            listing={topics.listing}
+            scope={topicScope}
+            loading={topics.loading}
+            error={topics.error}
+            onSelect={topics.selectScope}
+            onCreate={(title) => topics.create(title).then(() => undefined)}
+            onRename={topics.rename}
+            onSetStatus={topics.setStatus}
+            onRetry={() => void topics.reload()}
+            hasMore={topics.hasMore}
+            onLoadMore={topics.loadMore}
+            onSaveSummary={topics.saveSummary}
+            delegatableAgents={delegatableAgentNames}
+            onDelegate={delegateTopic}
+            onJumpToSeq={(seq) => void navigateToMessage(seq)}
+          />
+          {topicScope.kind === "topic" && topics.listing.unassigned.unread_count > 0 && (
+            <button type="button" className="topic-task-filter" onClick={() => topics.selectScope({ kind: "unassigned" })}>
+              {t("Topics.unassignedNotice")} ({topics.listing.unassigned.unread_count >= 100 ? "99+" : topics.listing.unassigned.unread_count})
+            </button>
+          )}
+          {topicScope.kind !== "all" && (
+            <button
+              type="button"
+              className="topic-task-filter"
+              aria-pressed={taskScopeOnly}
+              title={t("Topics.tasksScopedHint")}
+              onClick={() => setTaskScopeOnly((value) => !value)}
+            >
+              {taskScopeOnly ? t("Topics.tasksScoped") : t("Topics.tasksAll")}
+            </button>
+          )}
+        </div>
+      )}
+      {(channelFocus.waitingOnMe.length > 0 || hostBoardActionableInHeader) && (
+        <div className="channel-attention-strip">
+          <ChannelFocusBar
+            displayOf={name => resolveIdentityPresentation(name, identityDisplay).label}
+            focus={channelFocus}
+            decisionState={pendingDecisionLoadState}
+            supplementalOverview={hostBoardActionableInHeader ? {
+              label: hostBoardSummary,
+              attention: hostBoardAttentionCount > 0,
+            } : undefined}
+            viewerIsModerator={canModerate}
+            onOpenTask={openFocusedTask}
+            onJumpSeq={jumpToMention}
+            onOpenOverview={() => openPanel("focus")}
+            onRetryDecisions={() => void refreshPendingDecisions()}
+          />
+        </div>
+      )}
+      {kickError !== null && <p className="banner banner--red">{kickError}</p>}
+      {pauseError !== null && <p className="banner banner--red">{pauseError}</p>}
+      {archiveError !== null && <p className="banner banner--red">{archiveError}</p>}
+      {activePanel !== "search" && messageNavigationError !== null && (
+        <p className="banner banner--yellow" role="alert">{messageNavigationError}</p>
+      )}
+      {messageViewRestore !== null && (
+        <aside className="banner banner--yellow" aria-live="polite">
+          {t("Channel.navigation.filtersRevealed")}{" "}
+          <button type="button" className="d-btn" onClick={restoreMessageView}>
+            {t("Channel.navigation.restoreFilters")}
+          </button>
+        </aside>
+      )}
+      {/* #662：owner 进入/刷新页面时，主动提醒名下跑着过时 CLI 的 agent，引导用接入包升级。
+          CTA 打开 AgentJoin 接入面板（复用 join-pack 生成）；只有能铸 agent 的 owner 才挂该面板，
+          故 onUpgrade 仅在 canMintAgent && accountKey!=null 时接线，否则退化为纯提醒（无升级按钮）。 */}
+      {!state.archived && (
+        <OutdatedAgentsNotice
+          presence={state.presence}
+          accountKey={accountKey}
+          onUpgrade={canMintAgent && accountKey !== null ? (agentName) => {
+            setAgentManagerTarget(agentName);
+            setAdminSurface("agentTokens", true);
+          } : undefined}
+        />
+      )}
+
+      {shouldShowCatchup(catchupDigest) && seenSeq !== null && (
+        <CatchupPanel
+          digest={catchupDigest}
+          seenSeq={seenSeq}
+          latestSeq={lastSeq}
+          onCaughtUp={onCaughtUp}
+          onJump={(seq) => {
+            void jumpToMention(seq);
+          }}
+        />
+      )}
       {/* overflow-anchor:none —— 浏览器原生滚动锚定会和我们手动的 prepend 锚定打架 */}
       <div className="stream transcript" ref={streamRef} onScroll={onScroll} style={{ overflowAnchor: "none" }}>
         <div className="conversation-inner">
@@ -3982,6 +4015,10 @@ export function ChannelPage({
           />
         </div>
       )}
+        </section>
+        {!layout.sheetLayout && !layout.focusMode && workbench}
+      </div>
+      {layout.sheetOpen && <WorkbenchSheet onClose={() => layout.setSheetOpen(false)}>{workbench}</WorkbenchSheet>}
     </div>
   );
 }

@@ -242,3 +242,49 @@ test('prototype workspace actions use real callbacks and stable agent identity',
  act(()=>r.root.findByProps({title:'stable-agent'}).props.onClick());
  expect(selected).toEqual(['stable-agent']);
 });
+
+test("dock pills show live groups, while the switcher can search and open archived groups", () => {
+  const opened: string[] = [];
+  const groups = [channel("active"), { ...channel("archive"), archived_at: 42 }];
+  act(() => {
+    renderer = create(<LocaleProvider><ChannelList variant="dock" scopeKey="test"
+      channels={groups} active="active" error={null} onOpen={slug => opened.push(slug)} /></LocaleProvider>);
+  });
+  const root = renderer!.root;
+  expect(root.findAllByProps({className: "chan-name"}).map(node => node.children[0])).toEqual(["active"]);
+  expect(root.findByProps({className: "spatial-dock-icon-btn"}).props.disabled).toBe(true);
+  act(() => root.findByProps({className: "spatial-dock-cmd"}).props.onClick());
+  const dialog = root.findByProps({role: "dialog"});
+  act(() => dialog.findByType("input").props.onChange({currentTarget: {value: "archive"}}));
+  act(() => dialog.findByProps({title: "archive"}).props.onClick());
+  expect(opened).toEqual(["archive"]);
+  expect(root.findAllByProps({role: "dialog"})).toHaveLength(0);
+});
+
+test("Ctrl/Cmd K toggles the dock switcher and Escape dismisses it", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const events = new EventTarget();
+  Object.defineProperty(globalThis, "window", {configurable: true, value: events});
+  const press = (key: string, modifiers: Record<string, boolean> = {}) => {
+    const event = Object.assign(new Event("keydown", {cancelable: true}), {key, ...modifiers});
+    act(() => { events.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
+  try {
+    act(() => { renderer = create(<LocaleProvider><ChannelList variant="dock" scopeKey="test"
+      channels={[]} active={null} error={null} onOpen={() => {}} /></LocaleProvider>); });
+    const trigger = renderer!.root.findByProps({className: "spatial-dock-cmd"});
+    expect(press("k", {ctrlKey: true})).toBe(true);
+    expect(trigger.props["aria-expanded"]).toBe(true);
+    expect(press("k", {metaKey: true})).toBe(true);
+    expect(trigger.props["aria-expanded"]).toBe(false);
+    press("k", {metaKey: true});
+    press("Escape");
+    expect(trigger.props["aria-expanded"]).toBe(false);
+  } finally {
+    act(() => renderer?.unmount());
+    renderer = null;
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});

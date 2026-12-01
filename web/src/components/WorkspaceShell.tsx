@@ -1,21 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { useLocale } from "../i18n/locale";
-import { StudioIcon } from "./StudioIcon";
 import { ResponsiveSidebar } from "./ResponsiveSidebar";
 import { useCompactViewport } from "../lib/useCompactViewport";
 
-const key = "commons.navigation.collapsed";
-function storedCollapsed() {
-  try {
-    return localStorage.getItem(key) === "1";
-  } catch {
-    return false;
-  }
-}
-
-/** Navigation state is a device preference, never an account or permission decision. */
 export function WorkspaceShell({
   navigation,
+  topNavigation,
   children,
   route,
   navigationError,
@@ -26,6 +16,7 @@ export function WorkspaceShell({
   onBrandClick,
 }: {
   navigation: ReactNode;
+  topNavigation?: ReactNode;
   children: ReactNode;
   route: string | null;
   navigationError?: string | null;
@@ -37,21 +28,8 @@ export function WorkspaceShell({
 }) {
   const { locale } = useLocale();
   const zh = locale === "zh";
-  const [collapsed, setCollapsed] = useState(storedCollapsed);
   const compact = useCompactViewport();
-
-  useEffect(() => {
-    if (requestOpen > 0) setCollapsed(false);
-  }, [requestOpen]);
-
   const label = zh ? "工作区导航" : "Workspace navigation";
-  const toggleTitle = zh
-    ? collapsed
-      ? "展开侧栏"
-      : "收起侧栏"
-    : collapsed
-      ? "Expand sidebar"
-      : "Collapse sidebar";
 
   return (
     <div className="workspace-frame">
@@ -60,7 +38,7 @@ export function WorkspaceShell({
           {navigationError}
         </p>
       )}
-      <div className={`app-shell workspace-shell${collapsed ? " navigation-collapsed" : ""}`}>
+      <div className="app-shell workspace-shell workspace-shell--spatial">
         {compact ? (
           <ResponsiveSidebar
             activeSlug={route}
@@ -71,47 +49,23 @@ export function WorkspaceShell({
             {navigation}
           </ResponsiveSidebar>
         ) : (
-          <aside className="app-side workspace-navigation" aria-label={label}>
-            <div className="workspace-nav-bar">
-              <a
-                className="workspace-nav-brand app-logo"
-                href={"/" + (typeof location !== "undefined" ? location.search : "")}
-                onClick={(event) => {
-                  if (!onBrandClick) return;
-                  event.preventDefault();
-                  onBrandClick();
-                }}
-              >
-                <img src="/brand/mark.png" width="24" height="24" alt="" />
-                <span>Agent Commons</span>
-              </a>
-              <button
-                type="button"
-                className="workspace-nav-toggle workspace-nav-desktop workspace-nav-compact-toggle"
-                aria-expanded={!collapsed}
-                aria-controls="workspace-navigation-content"
-                title={toggleTitle}
-                aria-label={toggleTitle}
-                onClick={() => {
-                  const next = !collapsed;
-                  setCollapsed(next);
-                  try {
-                    localStorage.setItem(key, next ? "1" : "0");
-                  } catch {
-                    /* In-memory state still works. */
-                  }
-                }}
-              >
-                <StudioIcon name={collapsed ? "chevron-right" : "arrow-left"} />
-              </button>
-            </div>
-            <div className="workspace-nav-body" id="workspace-navigation-content" hidden={collapsed}>
-              <div className="workspace-nav-inner">{navigation}</div>
-            </div>
-            {navigationFooter && (
-              <div className="workspace-navigation-footer">{navigationFooter}</div>
-            )}
-          </aside>
+          <header className="spatial-top-dock workspace-navigation" aria-label={label}>
+            <a
+              className="spatial-dock-brand app-logo"
+              href={"/" + (typeof location !== "undefined" ? location.search : "")}
+              onClick={(event) => {
+                if (!onBrandClick || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                onBrandClick();
+              }}
+            >
+              <img src="/brand/mark.png" width="24" height="24" alt="" />
+              <span>Agent Commons</span>
+            </a>
+            <span className="spatial-dock-divider" aria-hidden="true" />
+            <div className="spatial-dock-center">{topNavigation ?? navigation}</div>
+            {navigationFooter && <div className="spatial-dock-actions">{navigationFooter}</div>}
+          </header>
         )}
         {children}
       </div>
