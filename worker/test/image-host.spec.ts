@@ -19,7 +19,11 @@ describe("image host references", () => {
   it("uploads without account credentials, validates the result and preserves throttling", async () => {
     const result = await uploadHostedImage(new Uint8Array([1,2]), "sample.png", "image/png", async (url, init) => {
       expect(url).toBe("https://img.scdn.io/api/v1.php");
-      expect(init?.headers).toBeUndefined();
+      const headers = new Headers(init?.headers);
+      expect(headers.get("user-agent")).toContain("AgentCommons/");
+      expect(headers.get("accept")).toBe("application/json");
+      expect(headers.has("authorization")).toBe(false);
+      expect(headers.has("cookie")).toBe(false);
       expect(init?.redirect).toBe("manual");
       const form = init?.body as FormData;
       expect(form.get("cdn_domain")).toBe("img.scdn.io");
@@ -29,6 +33,9 @@ describe("image host references", () => {
     expect(result).toBe(imageUrl);
     await expect(uploadHostedImage(new Uint8Array([1]), "x.png", "image/png", async () => Response.json({success: true, url: "https://evil.test/x"}))).rejects.toMatchObject({status: 502});
     await expect(uploadHostedImage(new Uint8Array([1]), "x.png", "image/png", async () => new Response("busy", {status: 429, headers: {"retry-after": "5"}}))).rejects.toMatchObject({status: 429, retryAfter: "5"});
+  });
+  it("does not accept an HTTP 200 HTML guard page as an upload", async () => {
+    await expect(uploadHostedImage(new Uint8Array([1]), "x.png", "image/png", async () => new Response('<script src="/_guard/html.js"></script>', {headers: {"content-type": "text/html"}}))).rejects.toMatchObject({status: 502});
   });
   it("stores only a reference after image upload and deduplicates subsequent uploads", async () => {
     const {token} = await seedToken("agent", uniq("upload-owner"), {owner: uniq("uploader") + "@test.example"});

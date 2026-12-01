@@ -33,7 +33,10 @@ export async function uploadHostedImage(bytes: Uint8Array, filename: string, con
   try {
     // No account headers or credentials are forwarded to the image host.
     response = await fetcher("https://img.scdn.io/api/v1.php", {
-      method: "POST", body: form, redirect: "manual", signal: AbortSignal.timeout(45_000),
+      method: "POST", headers: {
+        "User-Agent": "AgentCommons/0.2 (+https://github.com/zmnsQ/AgentCommons)",
+        "Accept": "application/json",
+      }, body: form, redirect: "manual", signal: AbortSignal.timeout(45_000),
     });
   } catch { throw new ImageHostError(502); }
   if (!response.ok) {
