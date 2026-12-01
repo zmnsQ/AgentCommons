@@ -538,6 +538,7 @@ export interface CaptureRecord {
 }
 
 export interface TaskRecord {
+  conversation_topic_id?: string | null;
   type: "task";
   id: number;
   channel: string;
@@ -793,6 +794,7 @@ export interface AgentLineage {
 }
 
 export interface SearchHit {
+  conversation_topic_id?: string | null;
   type: "search_hit";
   channel: string;
   query: string;
@@ -1614,6 +1616,8 @@ export function evaluateHostLease(
 
 export interface HelloFrame {
   type: "hello";
+  conversation_topics?: "v1";
+  conversation_topic_id?: string | null;
   since: number;
   /**
    * This connection can consume and acknowledge durable directed-delivery v1 frames.
@@ -1663,7 +1667,11 @@ export interface Attachment {
   url: string;
 }
 
+export type { ConversationTopic, ConversationTopicList } from "./conversation-topics";
+
 export interface SendMessageFrame {
+  /** Explicit conversation scope; replies inherit their parent at write time. */
+  conversation_topic_id?: string | null;
   type: "send";
   kind: "message";
   body: string;
@@ -1704,6 +1712,7 @@ export interface SendMessageFrame {
 }
 
 export interface SendStatusFrame {
+  conversation_topic_id?: string | null;
   type: "send";
   kind: "status";
   state: StatusState;
@@ -1838,6 +1847,7 @@ export interface DeliveryRecoverFrame {
 }
 
 export type ClientFrame =
+  | { type: "topic_select"; conversation_topic_id: string | null }
   | HelloFrame
   | SendFrame
   | PingFrame
@@ -2081,6 +2091,8 @@ export interface SendDecisionRequest {
 }
 
 export interface MsgFrame {
+  /** Absent on legacy servers, null for unassigned channel messages. */
+  conversation_topic_id?: string | null;
   /** status messages are emitted as type:"status" so tools can consume them without text scraping. */
   type: "msg" | "status";
   seq: number;
@@ -2827,4 +2839,7 @@ export type ServerFrame =
   | DeliveryRecoveryResultFrame
   | IdleNoticeFrame
   | SessionOutputFrame
-  | OcsRosterFrame;
+  | OcsRosterFrame
+  | { type: "topics_changed"; topic_id: string; revision: number }
+  | { type: "topic_activity"; conversation_topic_id: string | null; seq: number; kind: MessageKind; rev_seq?: number }
+  | { type: "topic_history_page"; conversation_topic_id: string | null; next_after: number | null; has_more: boolean; resync_required?: boolean };

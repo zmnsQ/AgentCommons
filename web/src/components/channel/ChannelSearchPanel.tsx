@@ -172,6 +172,9 @@ export interface ChannelSearchPanelProps {
   onSearchLimit(value: string): void;
   onClose(): void;
   onJump(seq: number): boolean | Promise<boolean>;
+  /** 服务端还有没扫到的历史：空结果不等于“没有”，要能继续。 */
+  searchHasMore?: boolean;
+  onSearchMore?(): void;
 }
 
 export function ChannelSearchPanel({
@@ -196,6 +199,8 @@ export function ChannelSearchPanel({
   onSearchLimit,
   onClose,
   onJump,
+  searchHasMore = false,
+  onSearchMore,
 }: ChannelSearchPanelProps) {
   const t = useT();
   const zh = useLocale().locale === "zh";
@@ -321,7 +326,15 @@ export function ChannelSearchPanel({
           disabled={jumpingSeq !== null}
         />
       ))}
-      {query !== "" && !isSeqQuery && !searchLoading && searchHits.length === 0 && searchInputError === null && searchError === null && (
+      {query !== "" && !isSeqQuery && searchHasMore === true && onSearchMore !== undefined && (
+        <div className="topic-search-more">
+          <p className="d-empty" role="status" aria-live="polite">{t("Topics.searchMoreHint")}</p>
+          <button type="button" className="d-btn d-btn-ghost topic-inline-btn" disabled={searchLoading} onClick={onSearchMore}>
+            {t("Topics.searchMore")}
+          </button>
+        </div>
+      )}
+      {query !== "" && !isSeqQuery && !searchLoading && searchHits.length === 0 && searchHasMore !== true && searchInputError === null && searchError === null && (
         <p className="d-empty" role="status" aria-live="polite">
           {t("Channel.search.noMatch", { query: search.trim() })}
         </p>

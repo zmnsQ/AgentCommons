@@ -1044,6 +1044,7 @@ function solutionBelongsToChannel(solution: Attachment, slug: string): boolean {
 }
 
 function taskRowToRecord(row: {
+  conversation_topic_id?: string | null;
   id: number;
   channel_slug: string;
   title: string;
@@ -1083,6 +1084,7 @@ function taskRowToRecord(row: {
   }
   return {
     type: "task",
+    conversation_topic_id: row.conversation_topic_id ?? null,
     id: row.id,
     channel: row.channel_slug,
     title: row.title,
@@ -2173,13 +2175,14 @@ async function insertSystemStatus(
   note: string,
   state: StatusState = "waiting",
   ts = Date.now(),
+  conversationTopicId?: string | null,
 ): Promise<boolean> {
   const res = await fetchChannelDO(
     env,
     slug,
     new Request("https://do/internal/system-status", {
       method: "POST",
-      body: JSON.stringify({ note, ts, state }),
+      body: JSON.stringify({ note, ts, state, ...(conversationTopicId === undefined ? {} : { conversation_topic_id: conversationTopicId }) }),
       headers: { "content-type": "application/json", "x-partykit-room": slug },
     }),
   );
@@ -7043,6 +7046,45 @@ app.put("/api/channels/:slug/charter", async (c) => {
   });
 });
 
+async function conversationTopicsRoute(c: Context<AppContext>): Promise<Response> {
+  const slug = c.req.param("slug")!;
+  const channel = await loadChannel(c.env.DB, slug);
+  if (!channel) return c.json(errorBody("not_found", "channel not found"), 404);
+  const identity = c.get("identity");
+  if (!(await canAccessLoadedChannel(c.env.DB, identity, channel))) return c.json(errorBody("forbidden", "not allowed in this channel"), 403);
+  const canWrite = await canParticipateInChannel(c.env.DB, identity, channel);
+  const path = new URL(c.req.url).pathname;
+  const suffix = path.slice(path.indexOf("/topics") + "/topics".length);
+  if (c.req.method !== "GET" && channel.archived_at !== null) return c.json(errorBody("archived", "channel is archived"), 410);
+  // Agents can inherit an owner's account for ACL checks, but delegated edits bind
+  // the exact agent credential, never that shared owner account.
+  const principal = identity.kind === "human" ? identity.account ?? identity.owner : undefined;
+  const body = c.req.method === "GET" ? undefined : await c.req.text();
+  if (body !== undefined && new TextEncoder().encode(body).length > 70_000) return c.json(errorBody("too_large", "topic request is too large"), 413);
+  let delegatePrincipal: string | undefined;
+  if (body !== undefined && c.req.method === "PATCH") {
+    const payload = (() => { try { return JSON.parse(body) as Record<string, unknown>; } catch { return null; } })();
+    if (payload?.editor_agent != null) {
+      if (identity.kind !== "human" || typeof payload.editor_agent !== "string") return c.json(errorBody("forbidden", "only a human may delegate topic editing"), 403);
+      const agent = await c.env.DB.prepare("SELECT hash FROM tokens WHERE name=? AND role='agent' AND channel_scope=? AND revoked_at IS NULL").bind(payload.editor_agent, slug).first<{ hash: string }>();
+      if (!agent) return c.json(errorBody("bad_request", "delegate must be an active agent scoped to this channel"), 400);
+      delegatePrincipal = `token:${agent.hash}`;
+    }
+  }
+  return fetchMutableChannelDO(c.env, slug, new Request(`https://do/internal/topics${suffix}${new URL(c.req.url).search}`, {
+    method: c.req.method, ...(body === undefined ? {} : { body }),
+    headers: { "content-type": "application/json", "x-partykit-room": slug,
+      "x-ap-name": identity.name, "x-ap-kind": identity.kind, "x-ap-role": identity.role,
+      "x-ap-topic-principal": principal ? `account:${principal}` : `token:${identity.hash}`,
+      "x-ap-topic-write": canWrite ? "1" : "0", "x-ap-moderator": isChannelModerator(identity, channel) ? "1" : "0",
+      ...(delegatePrincipal ? { "x-ap-topic-delegate": delegatePrincipal } : {}),
+      ...channelHeaders(channel, c.req.url) },
+  }));
+}
+app.on(["GET", "POST"], "/api/channels/:slug/topics", conversationTopicsRoute);
+app.on(["GET", "PATCH"], "/api/channels/:slug/topics/:topicId", conversationTopicsRoute);
+app.put("/api/channels/:slug/topics/:topicId/read", conversationTopicsRoute);
+
 app.get("/api/channels/:slug/messages", async (c) => {
   const slug = c.req.param("slug");
   const channel = await loadChannel(c.env.DB, slug);
@@ -7700,6 +7742,12 @@ app.get("/api/channels/:slug/tasks", async (c) => {
     clauses.push("assignee_name = ?");
     bindings.push(assignee.replace(/^@/, ""));
   }
+  const topicId = url.searchParams.get("conversation_topic_id");
+  if (topicId !== null) {
+    if (topicId !== "unassigned" && !/^ct_[a-f0-9]{32}$/.test(topicId)) return c.json(errorBody("bad_request", "invalid conversation_topic_id"), 400);
+    clauses.push(topicId === "unassigned" ? "conversation_topic_id IS NULL" : "conversation_topic_id = ?");
+    if (topicId !== "unassigned") bindings.push(topicId);
+  }
   bindings.push(limit);
   const { results } = await c.env.DB.prepare(
     `SELECT * FROM channel_tasks WHERE ${clauses.join(" AND ")} ORDER BY
@@ -7762,6 +7810,12 @@ app.post("/api/channels/:slug/tasks", async (c) => {
     return c.json(errorBody("archived", "channel is archived"), 410);
   }
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const conversationTopicId = body?.conversation_topic_id ?? null;
+  if (conversationTopicId !== null) {
+    if (typeof conversationTopicId !== "string" || !/^ct_[a-f0-9]{32}$/.test(conversationTopicId)) return c.json(errorBody("bad_request", "invalid conversation_topic_id"), 400);
+    const exists = await fetchChannelDO(c.env, slug, new Request(`https://do/internal/topic-exists/${conversationTopicId}`, { headers: { "x-partykit-room": slug } }));
+    if (!exists.ok) return mutableFetchResponse(exists);
+  }
   const title = typeof body?.title === "string" ? body.title.trim() : "";
   const desc = typeof body?.desc === "string" ? body.desc : typeof body?.description === "string" ? body.description : null;
   if (title === "" || textEncoder.encode(title).byteLength > TASK_TITLE_MAX) {
@@ -7840,7 +7894,12 @@ app.post("/api/channels/:slug/tasks", async (c) => {
     )
       .bind(slug, externalRef)
       .first<TaskRow>();
-    if (existing) return c.json(taskRowToRecord(existing), 200);
+    if (existing) {
+      if (body?.conversation_topic_id !== undefined && (existing.conversation_topic_id ?? null) !== conversationTopicId) {
+        return c.json(errorBody("conflict", "external_ref already belongs to a task in another conversation topic"), 409);
+      }
+      return c.json(taskRowToRecord(existing), 200);
+    }
   }
   const now = Date.now();
   let result: D1Result;
@@ -7850,8 +7909,8 @@ app.post("/api/channels/:slug/tasks", async (c) => {
          channel_slug, title, description, state, assignee_name, assignee_kind,
          created_by, created_by_kind, created_by_owner, priority, labels_json,
          parent_id, anchor_seqs_json, workflow_id, scope_json, blocked_reason, external_ref, attachments_json,
-         solution_attachment_json, created_at, updated_at, completed_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         solution_attachment_json, created_at, updated_at, completed_at, conversation_topic_id
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         slug,
@@ -7876,6 +7935,7 @@ app.post("/api/channels/:slug/tasks", async (c) => {
         now,
         now,
         state === "done" ? now : null,
+        conversationTopicId,
       )
       .run();
   } catch (error) {
@@ -7888,13 +7948,18 @@ app.post("/api/channels/:slug/tasks", async (c) => {
       )
         .bind(slug, externalRef)
         .first<TaskRow>();
-      if (existing) return c.json(taskRowToRecord(existing), 200);
+      if (existing) {
+      if (body?.conversation_topic_id !== undefined && (existing.conversation_topic_id ?? null) !== conversationTopicId) {
+        return c.json(errorBody("conflict", "external_ref already belongs to a task in another conversation topic"), 409);
+      }
+      return c.json(taskRowToRecord(existing), 200);
+    }
     }
     throw error;
   }
   const id = Number(result.meta.last_row_id);
   const row = await loadTaskRow(c.env.DB, slug, id);
-  await insertSystemStatus(c.env, slug, `task #${id} created: ${title}`, "waiting").catch(() => false);
+  await insertSystemStatus(c.env, slug, `task #${id} created: ${title}`, "waiting", Date.now(), conversationTopicId).catch(() => false);
   return c.json(taskRowToRecord(row!), 201);
 });
 
@@ -8000,7 +8065,7 @@ app.patch("/api/channels/:slug/tasks/:id", async (c) => {
     .bind(title, desc, state, nextAssigneeName, nextAssigneeKind, priority, JSON.stringify(labels), JSON.stringify(scope), effectiveBlockedReason, solutionAttachmentJson, now, completedAt, slug, id)
     .run();
   const row = await loadTaskRow(c.env.DB, slug, id);
-  await insertSystemStatus(c.env, slug, `task #${id} ${state}`, statusStateForTask(state)).catch(() => false);
+  await insertSystemStatus(c.env, slug, `task #${id} ${state}`, statusStateForTask(state), Date.now(), existing.conversation_topic_id).catch(() => false);
   return c.json(taskRowToRecord(row!));
 });
 

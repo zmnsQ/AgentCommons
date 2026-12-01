@@ -5,7 +5,7 @@
 //   ② 镜像：protocol.ts 的 MsgFrame 每个字段名都必须在 client.ts 的校验器里出现。
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import type { ServerFrame } from "@agentparty/shared";
+import type { ServerFrame, MsgFrame } from "@agentparty/shared";
 import { connect, type Connection } from "../src/client";
 import { msgFrame, startMockServer, welcomeFrame, type MockServer } from "./mock-server";
 
@@ -32,6 +32,20 @@ async function collect(c: Connection, n: number, timeoutMs = 3000): Promise<Serv
 }
 
 describe("#861 replay 字段 wire 兼容", () => {
+  test("topic attribution survives wire decoding, invalid topic shapes are rejected", async () => {
+    const id = `ct_${"a".repeat(32)}`;
+    server = startMockServer((frame, sock) => {
+      if (frame.type !== "hello") return;
+      sock.send(welcomeFrame(3));
+      sock.send({ ...msgFrame(1, "topic"), conversation_topic_id: id });
+      sock.send({ ...msgFrame(2, "bad topic"), conversation_topic_id: 42 });
+      sock.send({ ...msgFrame(3, "unassigned"), conversation_topic_id: null });
+    });
+    conn = connect(server.url, "ap_tok", "dev", 0, { backoffBaseMs: 20 });
+    const messages = (await collect(conn, 3)).filter((frame): frame is MsgFrame => frame.type === "msg");
+    expect(messages.map(frame => frame.seq)).toEqual([1, 3]);
+    expect(messages.map(frame => frame.conversation_topic_id)).toEqual([id, null]);
+  });
   test("带 replay:true 的补拉帧不被静默丢弃，字段原样透出", async () => {
     server = startMockServer((frame, sock) => {
       if (frame.type !== "hello") return;

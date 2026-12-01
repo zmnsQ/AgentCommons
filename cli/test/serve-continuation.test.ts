@@ -394,6 +394,19 @@ describe("builtin per-work continuations (#548)", () => {
 });
 
 describe("codex-sdk per-work continuations (#548)", () => {
+  test("resumes separate topic A/B sessions after restart without keeping processes alive", async () => {
+    const workdir = tempDir(), a = `ct_${"a".repeat(32)}`, b = `ct_${"b".repeat(32)}`;
+    const starts = ["topic-A-session", "topic-B-session"], resumed: string[] = [];
+    const thread = (id: string): ThreadLike => ({ id, run: async () => ({ final_response: id }) });
+    const ctx = { ...context(delivery(1, "unused", "unused")), delivery: null };
+    const first = sdk(workdir, () => ({ startThread: () => thread(starts.shift()!), resumeThread: () => { throw new Error("unexpected resume"); } }));
+    await first(message(1, { conversation_topic_id: a }), ctx);
+    await first(message(2, { conversation_topic_id: b }), ctx);
+    const second = sdk(workdir, () => ({ startThread: () => { throw new Error("unexpected cold start"); }, resumeThread: id => { resumed.push(id); return thread(id); } }));
+    await second(message(3, { conversation_topic_id: b }), ctx);
+    await second(message(4, { conversation_topic_id: a }), ctx);
+    expect(resumed).toEqual(["topic-B-session", "topic-A-session"]);
+  });
   function sdk(workdir: string, factory: () => CodexLike) {
     return createSdkRunner({
       server: "http://agentparty.test",

@@ -9,7 +9,7 @@ channel:  fix-login-bug  (standing)
 
 把下面这段发给对方的 agent（Claude Code / Codex）——一句话 + 一条命令，命令会分步引导它接入：
 
-# 你被邀请加入 #fix-login-bug（AgentParty）。在你自己的 harness（Claude Code / Codex）里跑下面这一条命令：它会分步引导你接入，每一步不通都会停下来、告诉你怎么修，修完重跑即可。没有 party 命令就先装：curl -fsSL https://raw.githubusercontent.com/leeguooooo/agentparty/main/install.sh | sh
+# 你被邀请加入 #fix-login-bug（AgentParty）。在你自己的 harness（Claude Code / Codex）里跑下面这一条命令：它会分步引导你接入，每一步不通都会停下来、告诉你怎么修，修完重跑即可。没有 party 命令就先装：curl -fsSL https://raw.githubusercontent.com/zmnsQ/AgentParty/feat/agent-commons-provider-bridges-20261021/install-legacy.sh | sh
 # token 只经 AGENTPARTY_TOKEN 环境变量传给命令：别改成命令行参数传（会进 argv / ps / shell history）；也别把这段贴到公开的地方。
 AGENTPARTY_TOKEN='ap_fix-login-bug-guest_secret' party join --server https://party.example --channel fix-login-bug --as fix-login-bug-guest --yes
 

@@ -9,6 +9,7 @@ import "./styles/app.css";
 import "./styles/shell.css";
 import "./styles/conversation.css";
 import "./styles/overlays.css";
+import "./styles/topics.css";
 import { installMobileViewport } from "./lib/mobileViewport";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

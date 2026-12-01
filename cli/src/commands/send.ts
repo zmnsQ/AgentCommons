@@ -33,6 +33,7 @@ export const sendSpec = {
   booleans: ["debug-auth", "reach", "no-reach", "require-wakeable", "notify-when-idle"],
 };
 const SEND_FLAGS = [
+  "topic",
   "channel",
   "reply-to",
   "mention",
@@ -70,6 +71,7 @@ it — except under --require-wakeable, which always prints the warn line (so th
 exit is explained). Use --require-wakeable to make such a send exit non-zero (after sending).
 
 Options:
+  --topic ID         use a conversation topic (or unassigned); omitted uses the runner-bound topic or mixed channel
   --channel C         send to channel C instead of the bound channel
   --mention name      mention a user or agent; repeatable
   --attach path       upload a local file and attach it; repeatable (max 25MB each)
@@ -131,6 +133,7 @@ export interface AttachSource {
 }
 
 export interface SendInput {
+  conversationTopicId?: string | null;
   channel: string;
   body: string;
   /** 权威显式 mention：来自 `--mention`。服务端硬解析——拼错即整条报错（#663）。 */
@@ -237,6 +240,8 @@ export async function resolveSendInput(parsed: Parsed): Promise<SendInput | null
     return null;
   }
   const { replyTo, alsoResolves } = replyToList;
+  const topic = str(flags.topic);
+  if (topic !== undefined && topic !== "unassigned" && !/^ct_[a-f0-9]{32}$/.test(topic)) { console.error("--topic must be a topic ID or unassigned"); return null; }
   const explicit = str(flags.channel);
   // 尾部裸 `-`（未被 `--` 字面化）表示正文来自 stdin；仅在此 stdin 语境下首个 positional 才可作 channel，
   // 即 `send <slug> -`，不给普通 `send <body...>` 重新引入隐式 channel 歧义
@@ -332,6 +337,7 @@ export async function resolveSendInput(parsed: Parsed): Promise<SendInput | null
   }
   return {
     channel,
+    ...(topic === undefined ? {} : { conversationTopicId: topic === "unassigned" ? null : topic }),
     body: text,
     mentions,
     bodyMentions,
@@ -416,6 +422,7 @@ export async function doSend(cfg: Config, input: SendInput): Promise<number | { 
     const { seq, unresolved_mentions } = await postMessage(cfg.server, cfg.token, input.channel, {
       kind: "message",
       body: input.body,
+      ...(input.conversationTopicId === undefined ? {} : { conversation_topic_id: input.conversationTopicId }),
       mentions: input.mentions,
       ...(input.bodyMentions.length > 0 ? { body_mentions: input.bodyMentions } : {}),
       reply_to: input.replyTo,

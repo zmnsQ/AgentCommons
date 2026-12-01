@@ -674,8 +674,16 @@ export async function addChannelMember(
   return (await res.json()) as ChannelMemberInfo;
 }
 
-export async function fetchTasks(token: string, slug: string): Promise<TaskRecord[]> {
-  const res = await fetchApi(`/api/channels/${encodeURIComponent(slug)}/tasks`, {
+export async function fetchTasks(
+  token: string,
+  slug: string,
+  opts: { conversationTopicId?: string } = {},
+): Promise<TaskRecord[]> {
+  const query = new URLSearchParams();
+  // 全部 = 省略；unassigned = 只取未关联。筛选必须由服务端做：前端截断列表会漏掉旧主题的任务。
+  if (opts.conversationTopicId !== undefined) query.set("conversation_topic_id", opts.conversationTopicId);
+  const suffix = query.toString() === "" ? "" : `?${query.toString()}`;
+  const res = await fetchApi(`/api/channels/${encodeURIComponent(slug)}/tasks${suffix}`, {
     headers: { authorization: `Bearer ${token}` },
   });
   if (res.status === 401) throw new AuthError("invalid or revoked token");
@@ -777,6 +785,8 @@ export async function createTask(
     parent_id?: number;
     anchor_seqs?: number[];
     workflow_id?: string;
+    /** 任务归属的主题；null = 未关联。全局任务 ID/权限不变。 */
+    conversation_topic_id?: string | null;
     attachments?: Attachment[];
     solution?: Attachment;
   },
@@ -1025,9 +1035,11 @@ export async function createChannel(
 export async function fetchMessages(
   token: string,
   slug: string,
-  opts: { limit?: number; before?: number; around?: number } = {},
+  opts: { limit?: number; before?: number; around?: number; conversationTopicId?: string } = {},
 ): Promise<MsgFrame[]> {
   const params = new URLSearchParams({ limit: String(opts.limit ?? 1000) });
+  // 省略即「全部」；unassigned 是服务端约定的字面量哨兵。
+  if (opts.conversationTopicId !== undefined) params.set("conversation_topic_id", opts.conversationTopicId);
   if (opts.before !== undefined) params.set("before", String(opts.before));
   if (opts.around !== undefined) params.set("around", String(opts.around));
   const res = await fetchApi(`/api/channels/${encodeURIComponent(slug)}/messages?${params.toString()}`, {
@@ -1043,7 +1055,7 @@ export async function fetchMessages(
 export async function fetchMessagesWithRetry(
   token: string,
   slug: string,
-  opts: { limit?: number; before?: number; around?: number } = {},
+  opts: { limit?: number; before?: number; around?: number; conversationTopicId?: string } = {},
   retry: { attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<MsgFrame[]> {
   const attempts = Math.max(1, Math.floor(retry.attempts ?? 2));
@@ -1175,16 +1187,28 @@ export async function setChannelCharter(
   return (await res.json()) as ChannelCharter;
 }
 
-export async function searchMessages(
+export interface SearchPage {
+  hits: SearchHit[];
+  nextBefore: number | null;
+  hasMore: boolean;
+}
+
+/**
+ * 搜索一页。服务端每页扫描量有上限，可能 hits 为空但 has_more=true（还没扫到），
+ * 所以 UI 必须能带着 before=next_before 继续，而不能把空页当成“没有结果”。
+ */
+export async function searchMessagesPage(
   token: string,
   slug: string,
-  opts: { query: string; from?: string; since?: number; limit?: number },
+  opts: { query: string; from?: string; since?: number; before?: number; limit?: number; conversationTopicId?: string },
   signal?: AbortSignal,
-): Promise<SearchHit[]> {
+): Promise<SearchPage> {
   const params = new URLSearchParams({ q: opts.query });
   if (opts.from !== undefined && opts.from !== "") params.set("from", opts.from);
   if (opts.since !== undefined) params.set("since", String(opts.since));
+  if (opts.before !== undefined) params.set("before", String(opts.before));
   if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+  if (opts.conversationTopicId !== undefined) params.set("conversation_topic_id", opts.conversationTopicId);
   const res = await fetchApi(`/api/channels/${encodeURIComponent(slug)}/search?${params.toString()}`, {
     headers: { authorization: `Bearer ${token}` },
     signal,
@@ -1192,9 +1216,26 @@ export async function searchMessages(
   if (res.status === 401) throw new AuthError("invalid or revoked token");
   if (res.status === 403) throw new ForbiddenError("forbidden");
   if (!res.ok) throw new Error(`GET /api/channels/${slug}/search failed (${res.status})`);
-  const data = (await res.json()) as { hits: SearchHit[] };
-  return data.hits;
+  const data = (await res.json()) as unknown;
+  // 兼容旧服务端（裸数组）：没有继续信息就按“没有更多”处理，不会假装搜完了有界范围之外。
+  if (Array.isArray(data)) return { hits: data as SearchHit[], nextBefore: null, hasMore: false };
+  const record = data as { hits?: unknown; next_before?: unknown; has_more?: unknown };
+  return {
+    hits: Array.isArray(record.hits) ? (record.hits as SearchHit[]) : [],
+    nextBefore: typeof record.next_before === "number" ? record.next_before : null,
+    hasMore: record.has_more === true,
+  };
 }
+
+export async function searchMessages(
+  token: string,
+  slug: string,
+  opts: { query: string; from?: string; since?: number; limit?: number; conversationTopicId?: string },
+  signal?: AbortSignal,
+): Promise<SearchHit[]> {
+  return (await searchMessagesPage(token, slug, opts, signal)).hits;
+}
+
 
 export async function resetGuard(token: string, slug: string): Promise<void> {
   const res = await fetchApi(`/api/channels/${encodeURIComponent(slug)}/reset-guard`, {

@@ -96,7 +96,8 @@ export type ChannelAction =
   | { type: "guard_reset" }
   | { type: "participant_restored"; name: string }
   | { type: "send_failed"; message: string } // 本地发送失败（断线窗口），与 error 帧同走红条
-  | { type: "trim"; keep: number }; // IM 窗口上限：贴底时丢弃最老的已加载消息（上翻可重新拉回）
+  | { type: "trim"; keep: number } // IM 窗口上限：贴底时丢弃最老的已加载消息（上翻可重新拉回）
+  | { type: "topic_reset" }; // 切换主题视图：清空消息窗口与投递缓存，保留 presence/participants/游标等频道级状态
 
 export function channelReducer(state: ChannelState, action: ChannelAction): ChannelState {
   switch (action.type) {
@@ -113,6 +114,10 @@ export function channelReducer(state: ChannelState, action: ChannelAction): Chan
     }
     case "guard_reset":
       return { ...state, loopGuard: null, loopGuardBaselineSeq: null, sendError: null };
+    case "topic_reset":
+      // 只清消息窗口：presence / participants / readCursors / 连接状态都是频道级事实，
+      // 切主题不该把它们也丢掉，更不该重连 socket。
+      return { ...state, messages: [], directedDeliveries: {} };
     case "participant_restored": {
       if (!Object.hasOwn(state.removedParticipants, action.name)) return state;
       const removedParticipants = { ...state.removedParticipants };

@@ -31,7 +31,7 @@ describe("runtime topology identity", () => {
     const userHome = tempHome();
     const firstHome = agentpartyHome({ AGENTPARTY_CONFIG: "/configs/first.json" }, userHome);
     const secondHome = agentpartyHome({ AGENTPARTY_CONFIG: "/configs/second.json" }, userHome);
-    expect(firstHome).toBe(join(userHome, ".agentparty"));
+    expect(firstHome).toBe(join(userHome, ".agentparty-commons"));
     expect(secondHome).toBe(firstHome);
     expect(loadOrCreateNodeSecret(secondHome)).toBe(loadOrCreateNodeSecret(firstHome));
 

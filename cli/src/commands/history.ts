@@ -18,6 +18,7 @@ import { isSlug, parseNonNegativeIntFlag, parsePositiveIntFlag } from "../valida
 import { jsonFrame } from "../json";
 
 const HISTORY_FLAGS = [
+  "topic",
   "channel",
   "since",
   "before",
@@ -41,6 +42,7 @@ is not today). Consecutive frames from the same sender with identical content ar
 line like "[3–15] ×13 sender: …" so a flood reads as "one note, repeated 13 times".
 
 Options:
+  --topic ID         use a conversation topic (or unassigned); omitted uses the runner-bound topic or mixed channel
   --channel C        read channel C instead of the bound channel
   --since seq        only return messages after seq (use --since 0 to read from the very beginning)
   --before seq       return the most recent messages before seq (mutually exclusive with --since)
@@ -141,7 +143,9 @@ export async function run(argv: string[]): Promise<number> {
     flags["no-ts"] === true ? "" : `${formatHistoryTs(ts, prevTs, now)} `;
   try {
     const resolvedLimit = limit ?? 100;
-    const opts = { completion: flags.completion === true };
+    const topic = str(flags.topic);
+    if (topic !== undefined && topic !== "unassigned" && !/^ct_[a-f0-9]{32}$/.test(topic)) { console.error("--topic must be a topic ID or unassigned"); return 1; }
+    const opts = { completion: flags.completion === true, ...(topic ? { conversation_topic_id: topic } : {}) };
     // flag 是否存在才决定走向——显式 --since 0 仍是「从头读」，不能用值是否为 0 来判断
     const fetched =
       seqOnly !== undefined

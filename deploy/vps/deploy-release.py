@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Deploy one pinned, schema-compatible release on the existing Commons VPS.
+"""Deploy one pinned, additive-schema release on the existing Commons VPS.
 
 Run as root: deploy-release.py SHA ARCHIVE_SHA256 /root/release.tar.gz
-BUILD.json must contain source_commit=SHA, ui_commit=SHA, schema_changed=false,
+BUILD.json must contain source_commit=SHA, ui_commit=SHA, schema_changed=true with the pinned topic migration,
 and files={archive-relative path: SHA256} for every file except BUILD.json.
-No migrations, credential changes, event/tunnel restarts, or data rollback occur.
+Only the pinned additive task-topic migration runs after a consistent backup.
+No credential changes, event/tunnel restarts, or data rollback occur.
 """
 
 from pathlib import Path, PurePosixPath
@@ -18,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import signal
 import subprocess
 import sys
@@ -28,9 +30,9 @@ import time
 
 BASE = Path("/opt/agentparty-commons")
 CURRENT = BASE / "current"
-OLD = BASE / "releases/agent-commons-web-bae4b5cf17e9"
-OLD_WORKER = "bae4b5cf17e99d35b5f60c9057aa9a2ab151b87b"
-OLD_UI = "bae4b5cf17e99d35b5f60c9057aa9a2ab151b87b"
+OLD = BASE / "releases/agent-commons-web-1f46a92d9f38"
+OLD_WORKER = "1f46a92d9f380969f3e1c0984d45ac282fbcb77d"
+OLD_UI = "1f46a92d9f380969f3e1c0984d45ac282fbcb77d"
 STATE = Path("/var/lib/agentparty-commons/state")
 BACKUPS = Path("/var/backups/agentparty-commons")
 HOST = "https://agentparty.402887.xyz"
@@ -43,7 +45,9 @@ MAX_EXPANDED = 512 * 1024 * 1024
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 HASHED_ASSET = re.compile(r".+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+\Z")
+MIGRATION = "worker/migrations/0056_conversation_task_scope.sql"
 REQUIRED = {
+    MIGRATION,
     "worker/index.js", "worker/index.js.map", "web/dist/index.html",
     "web/dist/commons-theme.css", "web/dist/commons-consent.css",
     "web/dist/third-party-notices.txt", "web/dist/brand/mark.png",
@@ -148,7 +152,7 @@ def pin_old():
 
 
 def overwritten(relative):
-    return relative in {"BUILD.json", "worker/index.js", "worker/index.js.map"} or relative == "web/dist" or relative.startswith("web/dist/")
+    return relative in {"BUILD.json", "worker/index.js", "worker/index.js.map", MIGRATION} or relative == "web/dist" or relative.startswith("web/dist/")
 
 
 def preserved_tree(root):
@@ -194,8 +198,8 @@ def validate_package(archive, sha):
         path = PurePosixPath(name)
         need(name == str(path) and not path.is_absolute() and ".." not in path.parts and "\\" not in name, "invalid_archive_path")
         need(entry.isfile() or entry.isdir(), "archive_links_or_special_files_forbidden")
-        allowed_file = name in {"BUILD.json", "worker/index.js", "worker/index.js.map"} or name.startswith("web/dist/")
-        allowed_dir = name in {"worker", "web", "web/dist"} or name.startswith("web/dist/")
+        allowed_file = name in {"BUILD.json", "worker/index.js", "worker/index.js.map", MIGRATION} or name.startswith("web/dist/")
+        allowed_dir = name in {"worker", "worker/migrations", "web", "web/dist"} or name.startswith("web/dist/")
         need(allowed_file if entry.isfile() else allowed_dir, "unexpected_archive_payload")
         need(not any(part.startswith((".env", ".dev.vars", "qa-")) or part in {"test", "tests", ".git", ".wrangler"} for part in path.parts), "private_or_test_file_in_package")
         if entry.isfile():
@@ -204,7 +208,7 @@ def validate_package(archive, sha):
     need(files["BUILD.json"].size <= 4 * 1024 * 1024, "build_manifest_too_large")
     with archive.extractfile(files["BUILD.json"]) as stream:
         meta = json.load(stream)
-    need(isinstance(meta, dict) and meta.get("source_commit") == sha and meta.get("ui_commit") == sha and meta.get("schema_changed") is False, "build_identity_or_schema_mismatch")
+    need(isinstance(meta, dict) and meta.get("source_commit") == sha and meta.get("ui_commit") == sha and meta.get("schema_changed") is True and meta.get("migrations") == [MIGRATION], "build_identity_or_schema_mismatch")
     manifest = meta.get("files")
     need(isinstance(manifest, dict) and set(manifest) == set(files) - {"BUILD.json"}, "incomplete_manifest")
     need(all(isinstance(value, str) and HEX64.fullmatch(value) for value in manifest.values()), "invalid_manifest_checksum")
@@ -295,6 +299,34 @@ def verify_release(new, sha, manifest, retained, event_pid, tunnel_pid):
     need(service_pid(TUNNEL) == tunnel_pid, "tunnel_service_restarted")
 
 
+
+def migrate_topics(new, state):
+    """Offline, transactional and repeatable. Never apply unrelated pending migrations."""
+    need(file_hash(new / MIGRATION) == "13f5fa89770e7c0a037b430e86bc5ef019adcbc87e3428fc8d8f209131a715df", "unexpected_topic_migration")
+    candidates = []
+    for path in (state / "v3/d1").rglob("*.sqlite"):
+        need(not path.is_symlink(), "unsafe_database_link")
+        with sqlite3.connect("file:" + str(path) + "?mode=ro", uri=True) as connection:
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_tasks'").fetchone():
+                candidates.append(path)
+    need(len(candidates) == 1, "task_database_not_unique")
+    with sqlite3.connect(candidates[0], timeout=30) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        columns = {row[1]: row[2].upper() for row in connection.execute("PRAGMA table_info(channel_tasks)")}
+        if "conversation_topic_id" not in columns:
+            connection.execute("ALTER TABLE channel_tasks ADD COLUMN conversation_topic_id TEXT")
+        else:
+            need(columns["conversation_topic_id"] == "TEXT", "unexpected_task_topic_column")
+        connection.execute("CREATE INDEX IF NOT EXISTS channel_tasks_conversation_topic ON channel_tasks(channel_slug,conversation_topic_id,updated_at DESC,id DESC)")
+        index_columns = [row[2] for row in connection.execute("PRAGMA index_info(channel_tasks_conversation_topic)")]
+        need(index_columns == ["channel_slug", "conversation_topic_id", "updated_at", "id"], "unexpected_task_topic_index")
+        # Existing migration 0055 is deliberately not applied by this release.
+        connection.execute("INSERT OR IGNORE INTO d1_migrations(name) VALUES (?)", (Path(MIGRATION).name,))
+        need(connection.execute("PRAGMA quick_check").fetchone()[0] == "ok", "migration_integrity_failed")
+        connection.commit()
+    print("TASK_TOPIC_MIGRATION_VERIFIED", flush=True)
+
+
 def switch(target):
     handle, temporary = tempfile.mkstemp(prefix=".release-switch-", dir=BASE)
     os.close(handle)
@@ -356,7 +388,7 @@ def main():
                   "previous_worker_commit": OLD_WORKER, "previous_ui_commit": OLD_UI,
                   "new_release": str(new), "backup": str(backup / "state-before.tgz"),
                   "retained_assets": retained, "event_pid": event_pid, "tunnel_pid": tunnel_pid,
-                  "schema_changed": False, "status": "staged"}
+                  "schema_changed": True, "migrations": [MIGRATION], "status": "staged"}
         record(backup / "deployment.json", report)
         print("BACKUP=" + str(backup), flush=True)
         stop_requested = False
@@ -373,6 +405,9 @@ def main():
             report.update(status="snapshot_complete", backup_sha256=file_hash(snapshot))
             record(backup / "deployment.json", report)
             print("CONSISTENT_STATE_SNAPSHOT_COMPLETE", flush=True)
+            migrate_topics(new, STATE)
+            report["migration_status"] = "verified"
+            record(backup / "deployment.json", report)
             switch(new)
             service("start", APP)
             verify_release(new, sha, manifest, retained, event_pid, tunnel_pid)

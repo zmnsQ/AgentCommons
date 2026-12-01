@@ -48,7 +48,7 @@ try {
 for(const name of ['LICENSE','NOTICE.md'])writeFileSync(resolve(out,name),readFileSync(resolve(root,name)));
 console.log('Agent Commons CLI',VERSION,hash);
 
-const guide=readFileSync(resolve(root,'docs/agentcommons-cli.zh.md'),'utf8');
+const guide=readFileSync(resolve(root,'docs/agentcommons-cli.zh.md'),'utf8')+'\n\n'+readFileSync(resolve(root,'docs/personal-agent-cli.zh.md'),'utf8');
 const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 writeFileSync(resolve(out,'guide.html'),`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent Commons CLI 安装与配置</title><style>body{max-width:900px;margin:40px auto;padding:0 20px;font:16px/1.85 system-ui;background:#faf9f6;color:#292824}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}a{color:#9b4a30}</style><h1>Agent Commons CLI</h1><a href="/">返回网站</a><pre>${esc(guide)}</pre></html>`);
 

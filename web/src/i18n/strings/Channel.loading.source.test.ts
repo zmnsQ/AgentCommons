@@ -33,7 +33,7 @@ describe("Channel loading and recovery surfaces (#344 #345 #346 #354)", () => {
     expect(channelSource).toContain('!bootstrapped && q === ""');
     expect(channelSource).toContain('className="stream-skeleton"');
     expect(channelSource).toContain("bootstrapped && state.messages.length === 0");
-    expect(channelSource).toMatch(/bootstrapped && state\.messages\.length === 0 && \(\s*<ChannelWelcome/);
+    expect(channelSource).toMatch(/bootstrapped && state\.messages\.length === 0 && \([\s\S]*?topicScope.kind !== "all"[\s\S]*?<ChannelWelcome/);
     expect(welcomeSource).toContain('t("Studio.groupEmptyHint")');
     expect(welcomeSource).toContain('onClick={onConnect}');
     expect(styles).toContain(".msg-card--skeleton");

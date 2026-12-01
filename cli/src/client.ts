@@ -280,6 +280,8 @@ function isMessageFrame(value: unknown): boolean {
     (value.supersedes === undefined || isPositiveInteger(value.supersedes)) &&
     (value.superseded_by === undefined || isPositiveInteger(value.superseded_by)) &&
     (value.rev_seq === undefined || isPositiveInteger(value.rev_seq)) &&
+    (value.conversation_topic_id === undefined || value.conversation_topic_id === null ||
+      (typeof value.conversation_topic_id === "string" && /^ct_[a-f0-9]{32}$/.test(value.conversation_topic_id))) &&
     // #861 hello 补拉标记。必须逐字镜像 shared/src/protocol.ts 的 MsgFrame.replay，
     // 否则服务端一上线这个字段，CLI 就会把所有补拉帧判为非法而静默丢帧（#622 的教训）。
     (value.replay === undefined || value.replay === true) &&

@@ -1,4 +1,5 @@
 import { lookupBrowserAccess } from "./browser-auth/session";
+import { ConversationTopics, TopicError, TOPIC_ID, type TopicViewer } from "./conversation-topics";
 import { enqueueMcpEvent, deliverMcpEvents } from "./collaboration/mcp-events";
 import type { AppEnv } from "./index";
 // channel durable object — seq 分配 / 广播 / presence / 补拉 / 各类熔断 / webhook 投递 / temp 归档
@@ -151,6 +152,8 @@ import { Server, type Connection, type ConnectionContext, type WSMessage } from 
 const OCS_ROSTER_MIN_INTERVAL_MS = 5_000;
 
 interface ConnState {
+  conversationTopicsV1?: boolean;
+  conversationTopicScope?: string | null;
   name: string;
   kind: SenderKind;
   role: TokenRole;
@@ -1435,6 +1438,7 @@ function parseAlsoResolves(input: unknown, replyTo: number | null): number[] | n
 function parseSendFrame(input: unknown): SendFrame | null {
   if (typeof input !== "object" || input === null) return null;
   const f = input as Record<string, unknown>;
+  if (f.conversation_topic_id !== undefined && f.conversation_topic_id !== null && (typeof f.conversation_topic_id !== "string" || !TOPIC_ID.test(f.conversation_topic_id))) return null;
   const idempotencyKey = parseIdempotencyKey(f.idempotency_key);
   if (f.kind === "message") {
     if (typeof f.body !== "string") return null;
@@ -1476,6 +1480,7 @@ function parseSendFrame(input: unknown): SendFrame | null {
       type: "send",
       kind: "message",
       body: f.body,
+      ...(f.conversation_topic_id === undefined ? {} : { conversation_topic_id: f.conversation_topic_id as string | null }),
       mentions,
       ...(bodyMentions.length > 0 ? { body_mentions: bodyMentions } : {}),
       reply_to,
@@ -1537,6 +1542,7 @@ function parseSendFrame(input: unknown): SendFrame | null {
       type: "send",
       kind: "status",
       state: f.state as StatusState,
+      ...(f.conversation_topic_id === undefined ? {} : { conversation_topic_id: f.conversation_topic_id as string | null }),
       note,
       mentions,
       ...(scope !== undefined ? { scope } : {}),
@@ -1818,6 +1824,8 @@ export class ChannelDO extends Server<Env> {
   private readonly ocsRoster = new OcsRosterStore();
   /** #913：上一次 `/internal/next-mention` 查询真实读到的行数。见该处理器里的说明。 */
   nextMentionRowsRead = 0;
+  private topicStore?: ConversationTopics;
+  private get topics(): ConversationTopics { return this.topicStore ??= new ConversationTopics(this.ctx.storage); }
   private participantAuthorityRefreshedAt = 0;
   // Authorization checks make dispatch asynchronous. Serialize each target so
   // two wakeups cannot select the same queued row before either claim commits.
@@ -2080,6 +2088,7 @@ export class ChannelDO extends Server<Env> {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     )`);
+    this.topics.initialize();
     sql.exec(`CREATE TABLE IF NOT EXISTS rate (
       name TEXT NOT NULL,
       bucket INTEGER NOT NULL,
@@ -2974,6 +2983,12 @@ export class ChannelDO extends Server<Env> {
       return;
     }
     if (frame.type === "hello") {
+      const topicScope = frame.conversation_topic_id;
+      if (topicScope !== undefined && topicScope !== null && typeof topicScope !== "string") { badRequest(); return; }
+      if (frame.conversation_topics === "v1") {
+        try { this.topics.scope(typeof topicScope === "string" ? topicScope : null); }
+        catch { badRequest(); return; }
+      }
       // Capability is sticky for the lifetime of this socket. A later cursor refresh from a caller
       // that omits optional fields must not silently downgrade an already-proven executor.
       const nextDirectedDeliveryV1 = st.directedDeliveryV1 === true || frame.directed_delivery === "v1";
@@ -3006,6 +3021,8 @@ export class ChannelDO extends Server<Env> {
       st = connection.setState({
         ...st,
         directedDeliveryV1: nextDirectedDeliveryV1,
+        conversationTopicsV1: st.conversationTopicsV1 === true || frame.conversation_topics === "v1",
+        ...(frame.conversation_topics === "v1" ? { conversationTopicScope: typeof topicScope === "string" ? topicScope : null } : {}),
         deliveryRecoveryV1: nextDeliveryRecoveryV1,
         wakeKindAdvertised: nextWakeKindAdvertised,
         sessionOutputV1: st.sessionOutputV1 === true || frame.session_output === "v1",
@@ -3052,7 +3069,7 @@ export class ChannelDO extends Server<Env> {
                 AND seq > ?
               ORDER BY seq LIMIT ?`;
       let pageCursor = 0;
-      for (;;) {
+      for (; st.conversationTopicsV1 !== true;) {
         const rows =
           sinceRev !== null
             ? this.ctx.storage.sql
@@ -3073,6 +3090,12 @@ export class ChannelDO extends Server<Env> {
         pageCursor = Number(rows[rows.length - 1]!.seq);
       }
       // Message history alone cannot reconstruct durable delivery state after a Web reload. Replay
+      if (st.conversationTopicsV1 === true) {
+        // Aware clients refresh their visible REST window, including edits/retractions. Do not
+        // synchronously stream the whole retained archive back into a newly selected view.
+        this.sendFrame(connection, { type: "topic_history_page", conversation_topic_id: st.conversationTopicScope ?? null,
+          next_after: since, has_more: true, resync_required: true });
+      }
       // every retained row (all states, not only active work) after messages so reducer upserts see
       // their source first. Compound keyset pagination keeps each SQLite materialization bounded even
       // when one source fans out to many agents.
@@ -3099,6 +3122,13 @@ export class ChannelDO extends Server<Env> {
         if (st.serveCandidate) await this.reconcileServeLease(st.name);
         else await this.dispatchNextDirectedDelivery(st.name);
       }
+      return;
+    }
+    if (frame.type === "topic_select") {
+      if (st.conversationTopicsV1 !== true || (frame.conversation_topic_id !== null && typeof frame.conversation_topic_id !== "string")) { badRequest(); return; }
+      try { this.topics.scope(frame.conversation_topic_id as string | null); }
+      catch { badRequest(); return; }
+      connection.setState({ ...st, conversationTopicScope: frame.conversation_topic_id as string | null });
       return;
     }
     if (frame.type === "seen") {
@@ -5667,7 +5697,7 @@ export class ChannelDO extends Server<Env> {
     note: string,
     now: number,
     notifyWebhooks = false,
-    options: { mentions?: string[]; workflow?: StatusWorkflow; broadcast?: boolean; state?: StatusState } = {},
+    options: { mentions?: string[]; workflow?: StatusWorkflow; broadcast?: boolean; state?: StatusState; conversationTopicId?: string | null } = {},
   ): MsgFrame {
     const seq = this.nextSeq();
     // 默认 waiting 而非 blocked（#143）：信息类系统事件是常态、blocked 是例外，默认值失误的方向
@@ -5686,9 +5716,9 @@ export class ChannelDO extends Server<Env> {
     this.ctx.storage.sql.exec(
       `INSERT INTO messages (
          seq, sender_name, sender_kind, kind, body, mentions_json, reply_to,
-         state, note, status_scope_json, status_summary_seq, status_blocked_reason, status_workflow_json, ts
+         state, note, status_scope_json, status_summary_seq, status_blocked_reason, status_workflow_json, ts, conversation_topic_id
        )
-       VALUES (?, 'system', 'agent', 'status', ?, ?, NULL, ?, ?, '[]', NULL, ?, ?, ?)`,
+       VALUES (?, 'system', 'agent', 'status', ?, ?, NULL, ?, ?, '[]', NULL, ?, ?, ?, ?)`,
       seq,
       note,
       JSON.stringify(options.mentions ?? []),
@@ -5697,6 +5727,7 @@ export class ChannelDO extends Server<Env> {
       blockedReason,
       options.workflow === undefined ? null : JSON.stringify(options.workflow),
       now,
+      options.conversationTopicId ?? null,
     );
     // #913：系统状态帧也能 @ 人（workflow/审阅提醒），同样要进 @ 倒排索引。
     this.indexMessageMentions(seq, options.mentions ?? []);
@@ -5704,6 +5735,7 @@ export class ChannelDO extends Server<Env> {
       type: "status",
       seq,
       sender: { name: "system", kind: "agent" },
+      conversation_topic_id: options.conversationTopicId ?? null,
       kind: "status",
       body: note,
       mentions: options.mentions ?? [],
@@ -5727,9 +5759,9 @@ export class ChannelDO extends Server<Env> {
          seq, sender_name, sender_kind, sender_owner, sender_handle, sender_lineage_json, kind, body, mentions_json, reply_to,
          state, note, status_scope_json, status_summary_seq, status_blocked_reason, status_context_json,
          status_decision_json, status_workflow_json,
-         sender_role, sender_role_source, completion_artifact_json, ts
+         sender_role, sender_role_source, completion_artifact_json, ts, conversation_topic_id
        )
-       VALUES (?, ?, ?, ?, ?, ?, 'message', ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?, NULL, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, 'message', ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?, NULL, ?, ?)`,
       seq,
       identity.name,
       identity.kind,
@@ -5742,6 +5774,7 @@ export class ChannelDO extends Server<Env> {
       effectiveRole ?? null,
       roleSource ?? null,
       now,
+      this.topics.resolve(undefined, replyTo),
     );
     // #913：审阅回复会 @ 提交人，这条 @ 必须能被 next-mention 查到。
     this.indexMessageMentions(seq, mentions);
@@ -5767,9 +5800,9 @@ export class ChannelDO extends Server<Env> {
     this.ctx.storage.sql.exec(
       `INSERT INTO messages (
          seq, sender_name, sender_kind, sender_owner, sender_handle, sender_lineage_json, kind, body, mentions_json, reply_to,
-         state, note, sender_role, sender_role_source, decision_response_json, ts
+         state, note, sender_role, sender_role_source, decision_response_json, ts, conversation_topic_id
        )
-       VALUES (?, ?, ?, ?, ?, ?, 'message', ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, 'message', ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)`,
       seq,
       identity.name,
       identity.kind,
@@ -5783,6 +5816,7 @@ export class ChannelDO extends Server<Env> {
       roleSource ?? null,
       JSON.stringify(response),
       now,
+      this.topics.resolve(undefined, replyTo),
     );
     // #913：决策回应同样反指提问方并 @ 它，同样要进 @ 倒排索引。
     this.indexMessageMentions(seq, mentions);
@@ -6069,6 +6103,7 @@ export class ChannelDO extends Server<Env> {
       }
       return await this.onRequestImpl(request);
     } catch (err) {
+      if (err instanceof TopicError) return Response.json({ error: { code: err.code, message: err.message }, ...(err.topic ? { topic: err.topic } : {}) }, { status: err.status });
       // 只记路由族（第一段静态前缀，如 api/internal）+ method，不落完整 pathname——动态段可能含
       // agent 名等标识（/internal/identity/{name}/…），即便编码也可还原。真正定位靠 stack。
       const family = new URL(request.url).pathname.split("/").filter(Boolean)[0] ?? "";
@@ -6079,6 +6114,30 @@ export class ChannelDO extends Server<Env> {
 
   private async onRequestImpl(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/internal/topic-exists/") && request.method === "GET") {
+      this.topics.row(url.pathname.slice("/internal/topic-exists/".length));
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === "/internal/topics" || url.pathname.startsWith("/internal/topics/")) {
+      this.cacheChannelMeta(request.headers, request.headers.get("x-ap-host"));
+      const viewer: TopicViewer = {
+        name: request.headers.get("x-ap-name") ?? "", principal: request.headers.get("x-ap-topic-principal") ?? "",
+        human: request.headers.get("x-ap-kind") === "human", canWrite: request.headers.get("x-ap-topic-write") === "1" && !this.isArchived(),
+        moderator: request.headers.get("x-ap-moderator") === "1",
+        ...(request.headers.has("x-ap-topic-delegate") ? { delegatePrincipal: request.headers.get("x-ap-topic-delegate")! } : {}),
+      };
+      if (!viewer.principal) throw new TopicError(403, "forbidden", "authenticated topic viewer required");
+      const parts = url.pathname.slice("/internal/topics".length).split("/").filter(Boolean);
+      if (request.method === "GET") return Response.json(parts.length === 0 ? this.topics.list(viewer, url.searchParams, this.retentionMs("message_retention_ms")) : { topic: this.topics.public(this.topics.row(parts[0]!), viewer) });
+      if (this.isArchived()) throw new TopicError(410, "archived", "channel is archived");
+      const body: unknown = await request.json().catch(() => null);
+      if (request.method === "PUT" && parts.length === 2 && parts[1] === "read") return Response.json(this.topics.markRead(parts[0]!, body, viewer));
+      const result = request.method === "POST" && parts.length === 0 ? this.topics.create(body, viewer)
+        : request.method === "PATCH" && parts.length === 1 ? this.topics.update(parts[0]!, body, viewer) : null;
+      if (result === null) throw new TopicError(405, "bad_request", "unsupported topic operation");
+      this.broadcastFrame({ type: "topics_changed", topic_id: result.topic.id, revision: result.topic.revision });
+      return Response.json(result);
+    }
     if (url.pathname === "/internal/summary" && request.method === "GET") {
       // 频道列表页聚合用：最近一条消息（正文截断）+ presence 快照（spec §9 第 1 块）
       const rows = this.ctx.storage.sql
@@ -6245,82 +6304,9 @@ export class ChannelDO extends Server<Env> {
       return Response.json({ ok: true });
     }
     if (url.pathname === "/internal/messages" && request.method === "GET") {
-      const since = Math.max(toInt(url.searchParams.get("since"), 0), 0);
-      const before = Math.max(toInt(url.searchParams.get("before"), 0), 0);
-      const around = Math.max(toInt(url.searchParams.get("around"), 0), 0);
-      const limit = Math.min(Math.max(toInt(url.searchParams.get("limit"), 100), 1), 1000);
-      const completionOnly = url.searchParams.get("completion") === "1";
-      const completionClause = completionOnly ? " AND completion_artifact_json IS NOT NULL" : "";
-      // before 反向分页（IM 上翻加载历史）：返回 seq < before 的最近 limit 条，仍按 seq 升序输出。
-      // around 精确跳转：以目标 seq 为锚，优先各取一半前后文，边界不足时从另一侧补足。
-      // 三者互斥，优先级 around > before > since；around 锚不存在（如已过 retention）时返回空。
-      const rows = (() => {
-        if (around <= 0) {
-          return before > 0
-            ? this.ctx.storage.sql
-                .exec(
-                  `SELECT * FROM (
-                     SELECT * FROM messages
-                      WHERE seq < ?${completionClause}
-                      ORDER BY seq DESC LIMIT ?
-                   ) ORDER BY seq`,
-                  before,
-                  limit,
-                )
-                .toArray()
-            : this.ctx.storage.sql
-                .exec(
-                  `SELECT * FROM messages
-                    WHERE seq > ?${completionClause}
-                    ORDER BY seq LIMIT ?`,
-                  since,
-                  limit,
-                )
-                .toArray();
-        }
-        const lowerLimit = Math.max(1, Math.ceil(limit / 2));
-        const lowerRows = this.ctx.storage.sql
-          .exec(
-            `SELECT * FROM (
-               SELECT * FROM messages
-                WHERE seq <= ?${completionClause}
-                ORDER BY seq DESC LIMIT ?
-             ) ORDER BY seq`,
-            around,
-            lowerLimit,
-          )
-          .toArray();
-        if (Number(lowerRows.at(-1)?.seq ?? 0) !== around) {
-          return [];
-        }
-        const upperRows = this.ctx.storage.sql
-          .exec(
-            `SELECT * FROM messages
-              WHERE seq > ?${completionClause}
-              ORDER BY seq LIMIT ?`,
-            around,
-            limit - lowerRows.length,
-          )
-          .toArray();
-        const missing = limit - lowerRows.length - upperRows.length;
-        const oldest = Number(lowerRows[0]!.seq);
-        const backfillRows =
-          missing > 0
-            ? this.ctx.storage.sql
-              .exec(
-                `SELECT * FROM (
-                   SELECT * FROM messages
-                    WHERE seq < ?${completionClause}
-                    ORDER BY seq DESC LIMIT ?
-                 ) ORDER BY seq`,
-                oldest,
-                missing,
-              )
-              .toArray()
-            : [];
-        return [...backfillRows, ...lowerRows, ...upperRows];
-      })();
-      return Response.json({ messages: rows.map((r) => publicMsgFrame(this.rowToFrame(r))) });
+      const { rows, ...pagination } = this.topics.messages(url.searchParams);
+      return Response.json({ messages: rows.map(r => publicMsgFrame(this.rowToFrame(r))), ...pagination,
+        scope: url.searchParams.get("conversation_topic_id") ?? "all" });
     }
     if (url.pathname === "/internal/message-stats" && request.method === "GET") {
       const row = this.ctx.storage.sql
@@ -6375,7 +6361,7 @@ export class ChannelDO extends Server<Env> {
       });
     }
     if (url.pathname === "/internal/system-status" && request.method === "POST") {
-      const body = (await request.json().catch(() => null)) as { note?: unknown; ts?: unknown; state?: unknown } | null;
+      const body = (await request.json().catch(() => null)) as { note?: unknown; ts?: unknown; state?: unknown; conversation_topic_id?: unknown } | null;
       const note = typeof body?.note === "string" ? body.note : "";
       if (!note || note.length > 1000) {
         return Response.json({ error: { code: "bad_request", message: "valid note required" } }, { status: 400 });
@@ -6387,7 +6373,12 @@ export class ChannelDO extends Server<Env> {
         return Response.json({ error: { code: "bad_request", message: "state must be working|waiting|blocked|done" } }, { status: 400 });
       }
       const ts = typeof body?.ts === "number" && Number.isInteger(body.ts) ? body.ts : Date.now();
-      this.insertSystemStatus(note, ts, false, state === undefined ? {} : { state });
+      const conversationTopicId = body?.conversation_topic_id;
+      if (conversationTopicId !== undefined && conversationTopicId !== null) {
+        if (typeof conversationTopicId !== "string") throw new TopicError(400, "bad_request", "invalid topic");
+        this.topics.row(conversationTopicId);
+      }
+      this.insertSystemStatus(note, ts, false, { ...(state === undefined ? {} : { state }), conversationTopicId: conversationTopicId as string | null | undefined });
       return Response.json({ ok: true });
     }
     if (url.pathname === "/internal/charter-rev" && request.method === "POST") {
@@ -6554,6 +6545,10 @@ export class ChannelDO extends Server<Env> {
             return;
           }
           const currentFrame = this.rowToFrame(current);
+          if (!this.topics.quota(String(body!.body), String(current.body))) {
+            editState.failure = { ok: false, code: "quota_exceeded", message: "topic history storage is full; edit must free space or export and clean up first" };
+            return;
+          }
           const oldMentionKeys = new Set(currentFrame.mentions.map(mentionMatchKey));
           const desiredTargetKeys = new Set(editRouting!.deliveryTargets.map(mentionMatchKey));
           const existingDeliveries = this.ctx.storage.sql
@@ -7526,30 +7521,7 @@ export class ChannelDO extends Server<Env> {
       if (query.length === 0) {
         return Response.json({ error: { code: "bad_request", message: "q required" } }, { status: 400 });
       }
-      const since = Math.max(toInt(url.searchParams.get("since"), 0), 0);
-      const limit = Math.min(Math.max(toInt(url.searchParams.get("limit"), 100), 1), 1000);
-      const from = url.searchParams.get("from");
-      const like = `%${escapeLike(query.toLowerCase())}%`;
-      const fromSql = from === null ? "" : " AND sender_name = ?";
-      const args: (number | string)[] =
-        from === null
-          ? [since, like, like, like, limit]
-          : [since, from, like, like, like, limit];
-      const rows = this.ctx.storage.sql
-        .exec(
-          `SELECT * FROM messages
-            WHERE seq > ?${fromSql}
-              AND retracted_at IS NULL
-              AND (
-                lower(body) LIKE ? ESCAPE '\\'
-                OR lower(note) LIKE ? ESCAPE '\\'
-                OR lower(sender_name) LIKE ? ESCAPE '\\'
-              )
-            ORDER BY seq DESC
-            LIMIT ?`,
-          ...args,
-        )
-        .toArray();
+      const { rows, ...pagination } = this.topics.search(url.searchParams);
       const hits = rows.map((row) => {
         const frame = this.rowToFrame(row);
         const matchField = firstMatchingField(frame, query);
@@ -7558,6 +7530,7 @@ export class ChannelDO extends Server<Env> {
           channel: this.name,
           query,
           seq: frame.seq,
+          conversation_topic_id: frame.conversation_topic_id,
           sender: frame.sender,
           kind: frame.kind,
           match_field: matchField,
@@ -7565,7 +7538,7 @@ export class ChannelDO extends Server<Env> {
           ts: frame.ts,
         } satisfies SearchHit;
       });
-      return Response.json({ hits });
+      return Response.json({ hits, ...pagination });
     }
     if (url.pathname === "/internal/wake-deliveries" && request.method === "GET") {
       const since = Math.max(toInt(url.searchParams.get("since"), 0), 0);
@@ -9312,6 +9285,9 @@ export class ChannelDO extends Server<Env> {
           durableReceipt ? 1 : 0, Date.now() - IDEMPOTENCY_WINDOW_MS,
         ).toArray()[0];
       if (receipt === undefined && priorRow === undefined) return undefined;
+      if (priorRow && frame.conversation_topic_id !== undefined && frame.conversation_topic_id !== this.topics.effective(priorRow)) {
+        return { ok: false, code: "bad_request", message: "idempotency key belongs to a different conversation topic" };
+      }
       if (options.expectedDecisionResponderOwner !== undefined) {
         const priorDecision = parseStoredDecisionRequest(priorRow?.decision_request_json);
         if (priorDecision?.expected_responder_owner !== options.expectedDecisionResponderOwner) {
@@ -9572,6 +9548,17 @@ export class ChannelDO extends Server<Env> {
       // transaction, before consuming rate or writing delivery/presence effects.
       concurrentDuplicate = priorSend();
       if (concurrentDuplicate !== undefined) return;
+      try {
+        msg.conversation_topic_id = this.topics.resolve(frame.conversation_topic_id, msg.reply_to);
+      } catch (error) {
+        if (!(error instanceof TopicError)) throw error;
+        decisionPreconditionFailure = { ok: false, code: "bad_request", message: error.message };
+        return;
+      }
+      if (!this.topics.quota(msg.body)) {
+        decisionPreconditionFailure = { ok: false, code: "quota_exceeded", message: "topic history storage is full; export or explicitly clean up history before adding content" };
+        return;
+      }
       // Re-read the compare-and-set lineage inside the same SQLite transaction that writes the
       // question and parks its source. A stale runner can therefore produce neither a message nor a
       // decision/waiting_owner state, even if storage changed after the earlier validation work.
@@ -9608,9 +9595,9 @@ export class ChannelDO extends Server<Env> {
          status_decision_json, status_workflow_json, message_workflow_json,
          sender_role, sender_role_source, completion_artifact_json, completion_review_state, completion_review_policy,
          completion_review_replaces_seq, decision_request_json, decision_state, decision_resolution_json,
-         idempotency_key, attachments_json, sender_client_version, response_source_json, ts
+         idempotency_key, attachments_json, sender_client_version, response_source_json, ts, conversation_topic_id
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       seq,
       identity.name,
       identity.kind,
@@ -9654,6 +9641,7 @@ export class ChannelDO extends Server<Env> {
         ? JSON.stringify(frame.response_source)
         : null,
       now,
+      msg.conversation_topic_id ?? null,
     );
     rememberReceipt(seq, now);
     // #913：与 INSERT 同一事务里补 @ 倒排索引，让 next-mention 不必再全表 LIKE。
@@ -9732,7 +9720,7 @@ export class ChannelDO extends Server<Env> {
         this.clearWorkflowGuards();
       }
     }
-    if (seq % 100 === 0) {
+    if (seq % 100 === 0 && !this.topics.enabled()) {
       // 按数量裁剪也必须尊重终态保留窗口：只删已过 DIRECTED_DELIVERY_TERMINAL_RETENTION_MS
       // 的非活跃 delivery，否则刚终止的审计行会在下一个第 100 条消息时被立即抹掉，绕过
       // pruneDirectedDeliveryRetention 的 7 天窗口。
@@ -10361,6 +10349,14 @@ export class ChannelDO extends Server<Env> {
       : frame.type === "message_update"
         ? frame.message
         : null;
+    if (message && st?.conversationTopicsV1 === true && st.conversationTopicScope != null) {
+      const wanted = st.conversationTopicScope === "unassigned" ? null : st.conversationTopicScope;
+      if ((message.conversation_topic_id ?? null) !== wanted) {
+        if (!replay) this.sendFrame(connection, { type: "topic_activity", conversation_topic_id: message.conversation_topic_id ?? null,
+          seq: message.seq, kind: message.kind, ...(message.rev_seq === undefined ? {} : { rev_seq: message.rev_seq }) });
+        return true;
+      }
+    }
     // #878：announce-only 连接一条补拉帧都不该收。#876 把这条抑制写在了下面的
     // 「legacy 欠账」分支里——那条分支要先命中 directed_deliveries 里 (seq, 本身份)
     // 的行才会走到，于是真机上占绝大多数的补拉帧（无 mention、或 @ 的是别人）
@@ -10785,6 +10781,7 @@ export class ChannelDO extends Server<Env> {
       sql.exec("DELETE FROM wake_delivery_ledger WHERE target_name = ?", name);
       // #1052：空闲订阅不论作为目标还是订阅方，一并清掉。
       sql.exec("DELETE FROM idle_watch WHERE target = ? OR subscriber = ?", name, name);
+      this.topics.eraseIdentity(name);
       webhook_payloads_deleted = countOne(
         `SELECT
            (SELECT COUNT(*) FROM webhook_queue
@@ -13577,6 +13574,7 @@ export class ChannelDO extends Server<Env> {
     const frame: MsgFrame = {
       type: kind === "status" ? "status" : "msg",
       seq: Number(r.seq),
+      conversation_topic_id: this.topics.effective(r),
       sender: {
         name: String(r.sender_name),
         kind: String(r.sender_kind) as SenderKind,

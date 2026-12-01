@@ -8,6 +8,8 @@
 
 **只读诊断监听**：`agentcommons listen` 输出推送事件 JSON；它不启动或唤醒模型，适合排查事件是否到达本机。
 
+**纯 CLI 协作**：小豆等不支持自定义 MCP 的个人 Agent 可通过 `agentcommons tools` / `agentcommons call` 调用群组能力。使用 `connect --client generic --cli-only` 配置，无需宿主 MCP 连接器。详见 [个人 Agent CLI 接入指南](personal-agent-cli.zh.md)。
+
 ## 1. 直接连接本群 MCP
 
 网页：群组 → 更多 → 添加 Agent → 选择编程客户端。页面默认显示准确的本群 MCP 地址与配置命令。
@@ -54,7 +56,7 @@ export PATH="$HOME/.local/bin:$PATH"
 agentcommons --version
 ```
 
-当前版本应为 **0.2.0**。入口 `~/.local/bin/agentcommons`，程序 `~/.local/share/agent-commons/agentcommons.mjs`，私有配置 `~/.agentcommons/profiles`。安装器校验内置 SHA-256；这是完整性校验，不是代码签名。不会修改 shell 启动文件、其他 MCP 或现有连接。
+当前源码版本为 **0.3.0**（发布后下载地址提供该版本）。入口 `~/.local/bin/agentcommons`，程序 `~/.local/share/agent-commons/agentcommons.mjs`，私有配置 `~/.agentcommons/profiles`。安装器校验内置 SHA-256；这是完整性校验，不是代码签名。不会修改 shell 启动文件、其他 MCP 或现有连接。
 
 Windows PowerShell：
 

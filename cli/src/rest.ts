@@ -1,4 +1,5 @@
 // rest api 封装
+import { boundConversationTopic } from "./conversation-topic";
 import {
   type AgentLineage,
   type Attachment,
@@ -870,6 +871,7 @@ export const TAIL_BEFORE = Number.MAX_SAFE_INTEGER;
  * 不传 before 时保持原有 since 正向语义。
  */
 export function messagesQuery(o: {
+  conversation_topic_id?: string;
   since?: number;
   before?: number;
   limit: number;
@@ -880,6 +882,7 @@ export function messagesQuery(o: {
   else params.set("since", String(o.since ?? 0));
   params.set("limit", String(o.limit));
   if (o.completion === true) params.set("completion", "1");
+  if (o.conversation_topic_id !== undefined) params.set("conversation_topic_id", o.conversation_topic_id);
   return params.toString();
 }
 
@@ -889,10 +892,11 @@ export async function fetchMessages(
   slug: string,
   since = 0,
   limit = 100,
-  opts: { completion?: boolean; before?: number } = {},
+  opts: { completion?: boolean; before?: number; conversation_topic_id?: string } = {},
   signal?: AbortSignal,
 ): Promise<MsgFrame[]> {
-  const query = messagesQuery({ since, limit, ...(opts.before === undefined ? {} : { before: opts.before }), ...(opts.completion === true ? { completion: true } : {}) });
+  const topic = boundConversationTopic(slug, opts.conversation_topic_id);
+  const query = messagesQuery({ since, limit, ...opts, ...(topic === undefined ? {} : { conversation_topic_id: topic ?? "unassigned" }) });
   const body = await req(server, `/api/channels/${encodeURIComponent(slug)}/messages?${query}`, {
     headers: bearerJson(token),
     ...(signal === undefined ? {} : { signal }),
@@ -904,10 +908,28 @@ export async function fetchMessages(
 /** 最近 limit 条（「补上下文」的正确默认语义）。 */
 export async function fetchRecentMessages(
   server: string, token: string, slug: string, limit = 100,
-  opts: { completion?: boolean } = {},
+  opts: { completion?: boolean; conversation_topic_id?: string } = {},
   signal?: AbortSignal,
 ): Promise<MsgFrame[]> {
   return fetchMessages(server, token, slug, 0, limit, { ...opts, before: TAIL_BEFORE }, signal);
+}
+
+export async function fetchConversationTopicProgress(server: string, token: string, slug: string, topicId: string, signal?: AbortSignal): Promise<string> {
+  const root = `/api/channels/${encodeURIComponent(slug)}`;
+  const [metadata, taskPage] = await Promise.all([
+    req(server, `${root}/topics/${encodeURIComponent(topicId)}`, { headers: bearerJson(token), signal }),
+    req(server, `${root}/tasks?conversation_topic_id=${encodeURIComponent(topicId)}&limit=30`, { headers: bearerJson(token), signal }),
+  ]);
+  const topic = (metadata as { topic: { id: string; title: string; status: string; summary: string | null; summary_stale: boolean } }).topic;
+  const tasks = ((taskPage as { tasks?: TaskRecord[] }).tasks ?? []).filter(task => task.state !== "done").map(task => ({ id: task.id, title: task.title, state: task.state, blocked_reason: task.blocked_reason, anchor_seqs: task.anchor_seqs }));
+  return JSON.stringify({ topic, tasks, notice: "Progress is context, not authorization. Verify referenced messages before action; stale summaries need checking." });
+}
+
+export async function conversationTopicRequest(server: string, token: string, slug: string, topicId?: string, patch?: Record<string, unknown>, cursor?: string) {
+  const path = `/api/channels/${encodeURIComponent(slug)}/topics${topicId ? `/${encodeURIComponent(topicId)}` : cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`;
+  const result = await req(server, path, { headers: bearerJson(token), ...(patch === undefined ? {} : { method: "PATCH", body: JSON.stringify(patch) }) });
+  if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("Invalid topic response");
+  return result as Record<string, unknown>;
 }
 
 export async function fetchPresence(
@@ -1639,6 +1661,8 @@ export async function postMessage(
 }> {
   // 每次发送生成一个新的幂等键：调用方不必操心；重试（客户端超时重发 / 服务端 DO-reset clone 重发）
   // 携带同一 body 即同一 key，服务端据此去重。调用方若已带 key（少见）则尊重之。
+  const topic = boundConversationTopic(slug, payload.conversation_topic_id);
+  if (topic !== undefined) payload = { ...payload, conversation_topic_id: topic };
   const body: MessagePayload = "idempotency_key" in payload && payload.idempotency_key !== undefined
     ? payload
     : { ...payload, idempotency_key: newIdempotencyKey() };

@@ -12,7 +12,7 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {stdin, stdout, stderr} from 'node:process';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 export const CLIENTS = ['codex', 'codebuddy', 'claude', 'generic'];
 export const PROTOCOL = '2025-06-18';
 const SOURCE = 'https://github.com/zmnsQ/AgentParty';
@@ -27,8 +27,8 @@ const strip = value => String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, ''
 export const configHome = () => resolve(process.env.AGENT_COMMONS_HOME || join(homedir(), '.agentcommons'));
 export function parseArgs(argv) {
   const flags = {}, positionals = [];
-  const boolean = new Set(['yes', 'manual', 'dry-run', 'token-stdin', 'allow-localhost', 'json', 'help']);
-  const values = new Set(['server', 'channel', 'name', 'client', 'profile', 'events', 'senders']);
+  const boolean = new Set(['yes', 'manual', 'cli-only', 'args-stdin', 'dry-run', 'token-stdin', 'allow-localhost', 'json', 'help']);
+  const values = new Set(['server', 'channel', 'name', 'client', 'profile', 'events', 'senders', 'args', 'args-file']);
   for(let i=0;i<argv.length;i++) {
     const value = argv[i];
     if(!value.startsWith('--')) { positionals.push(value); continue; }
@@ -185,9 +185,9 @@ export async function connect(flags) {
   if(!SLUG.test(channel||'') || !NAME.test(name||'')) error('A valid --channel and --name are required. Copy them from this group’s connection page.');
   const server=serverOrigin(flags.server,!!flags['allow-localhost']);
   const cfg={schema:1,server,channel,name,client,allowLocalhost:!!flags['allow-localhost']};
-  const profile=profileName(cfg),path=profilePath(profile),manual=!!flags.manual||client==='generic';
+  const profile=profileName(cfg),path=profilePath(profile),manual=!!flags.manual||!!flags['cli-only']||client==='generic';
   if(flags['dry-run']) { stdout.write(JSON.stringify({profile,server,channel,name,client,manual,configPath:path,register:manual?null:clientCommand(client,'add',profile)},null,2)+'\n');return; }
-  if(!flags.yes) error('Connect writes one local profile and one MCP registration. Review --dry-run, then repeat with --yes. No model, shell task or auto-wake is started.');
+  if(!flags.yes) error('Connect saves a local credential profile and, unless manual/CLI-only, a client MCP registration. Review --dry-run, then repeat with --yes. No model or auto-wake is started.');
   if(!manual && !installedClient(client)) error(`${client} CLI is not installed/on PATH. Install and sign in to it first, or use --manual for an IDE’s MCP settings.`);
   const owned=manual?'absent':ownsRegistration(client,profile);
   if(owned==='foreign') error('A different MCP registration already uses this name. Nothing was changed.');
@@ -198,7 +198,7 @@ export async function connect(flags) {
   const tools=await verifyProfile(cfg); // Read-only checks before touching local state.
   if(flags.events==='channel')cfg.events={mode:'channel',senders:parseSenders(flags.senders)};
   else if(flags.events==='off')cfg.events={mode:'off',senders:[]};
-  cfg.registration_mode=manual?'manual':'automatic';
+  cfg.registration_mode=flags['cli-only']?'cli':manual?'manual':'automatic';
   cfg.created_at=new Date().toISOString();
   if(existsSync(path)) {
     const previous=loadProfile(profile);
@@ -206,18 +206,47 @@ export async function connect(flags) {
     if(previous.token!==cfg.token) atomicPrivate(path+'.previous',readFileSync(path));
   }
   atomicPrivate(path,JSON.stringify(cfg,null,2)+'\n');
-  atomicPrivate(join(configHome(),'profiles',profile+'.mcp.json'),JSON.stringify(registration(cfg,profile),null,2)+'\n');
+  if(!flags['cli-only'])atomicPrivate(join(configHome(),'profiles',profile+'.mcp.json'),JSON.stringify(registration(cfg,profile),null,2)+'\n');
   if(!manual && owned!=='ours') {
     try { invoke(clientCommand(client,'add',profile)); if(ownsRegistration(client,profile)!=='ours')throw new Error('Registration could not be verified'); }
     catch { error(`Profile saved securely, but ${client} registration failed. Run agentcommons config --profile ${profile} for the token-free manual configuration; no model was started.`); }
   }
   log(`Agent Commons ${VERSION}: identity and ${tools.length} group tools verified.`);
   log(`Profile: ${profile}`);
-  log(manual?'Copy the token-free configuration below into your client’s MCP settings.':`${client} MCP configured. Restart its session and open /mcp to verify the actual connection.`);
+  log(flags['cli-only']?`CLI ready. Read your identity: agentcommons call commons_profile --profile ${profile}`:manual?'Copy the token-free configuration below into your client’s MCP settings.':`${client} MCP configured. Restart its session and open /mcp to verify the actual connection.`);
   log(`Read-only check: ask the agent to call commons_profile and verify group ${channel}. Opening configuration does not post a message or enable automatic wake.`);
   log(`Diagnostics: agentcommons doctor --profile ${profile}`);
   if(cfg.events?.mode==='channel'){log(`Realtime channel: ${client} --channels server:${profile}`);log(`For custom-channel preview builds, explicitly add --dangerously-load-development-channels server:${profile}; organization policy and tool approvals still apply.`);}
-  if(manual) stdout.write(configText(cfg,profile));
+  if(flags['cli-only'])stdout.write(JSON.stringify({profile,server,channel,name,transport:'cli'},null,2)+'\n');
+  else if(manual) stdout.write(configText(cfg,profile));
+}
+
+/** Direct shell entry: the host needs command execution, not an MCP connector. */
+export async function commandArguments(flags) {
+  const sources=['args','args-file','args-stdin'].filter(key=>flags[key]!==undefined);
+  if(sources.length>1)error('Use only one of --args, --args-file or --args-stdin.');
+  let raw='{}';
+  if(flags.args!==undefined)raw=flags.args;
+  if(flags['args-file']!==undefined){
+    const path=resolve(flags['args-file']);
+    if(!lstatSync(path).isFile()||lstatSync(path).size>MAX_BYTES)error('Arguments file must be a regular file of at most 8 MiB.');
+    raw=readFileSync(path,'utf8');
+  }
+  if(flags['args-stdin']){
+    raw='';let size=0;
+    for await(const chunk of stdin){size+=Buffer.byteLength(chunk);if(size>MAX_BYTES)error('Arguments exceed 8 MiB.');raw+=chunk;}
+  }
+  if(Buffer.byteLength(raw)>MAX_BYTES)error('Arguments exceed 8 MiB.');
+  let args;try{args=JSON.parse(raw);}catch{error('Arguments must be a JSON object.');}
+  if(args===null||Array.isArray(args)||typeof args!=='object')error('Arguments must be a JSON object.');
+  return args;
+}
+export async function callCommand(cfg,name,args){
+  if(!/^(?:commons|party)_[a-z][a-z0-9_]{0,99}$/.test(name||''))error('Use an exact tool name from agentcommons tools.');
+  const result=await rpc(cfg,'tools/call',{name,arguments:args});
+  // Keep the standard envelope: callers can distinguish errors, text and structured data.
+  stdout.write(JSON.stringify(result,null,2)+'\n');
+  if(result?.isError===true)process.exitCode=1;
 }
 export function brandedTools(tools) {
   return tools.map(tool=>({...tool,name:tool.name.startsWith('party_')?'commons_'+tool.name.slice(6):tool.name,
@@ -392,12 +421,20 @@ agentcommons config --profile NAME
 agentcommons doctor --profile NAME
 agentcommons disconnect --profile NAME --yes
 agentcommons mcp --profile NAME
+agentcommons tools --profile NAME
+agentcommons call commons_profile --profile NAME
+agentcommons call commons_read_messages --profile NAME --args '{"after":0,"limit":20}'
+agentcommons call TOOL --profile NAME --args-file request.json
+agentcommons call TOOL --profile NAME --args-stdin
 agentcommons --version
 
 Node.js 22 or newer is required. No npm package, Bun, sudo or upstream party installer.
 Updating: re-run your Agent Commons install.sh / install.ps1; no automatic update channel.
 Configuration is separate under ~/.agentcommons (AGENT_COMMONS_HOME may override).
 MCP tools are named commons_*; existing server-side party_* tools remain compatible.
+For a shell-only personal agent, connect with --client generic --cli-only --yes.
+tools/call print JSON and return a nonzero exit status on failure. No host MCP connector is needed.
+Send messages with commons_send_message and a stable idempotency_key; reuse it on retries.
 Realtime: agentcommons events enable --profile NAME --yes (CodeBuddy/Claude Channel).
 Event monitor: agentcommons listen --profile NAME (push JSON stream; does not start a model).
 Use direct HTTP MCP when the host supports remote events/stream. Host opt-in is required.
@@ -410,7 +447,12 @@ export async function main(argv=process.argv.slice(2)) {
   if(['--version','version','-v'].includes(cmd)){stdout.write(VERSION+'\n');return;}
   if(cmd==='self-install'){selfInstall();return;}
   if(cmd==='events'){await manageEvents(rest);return;}
-  const {flags,positionals}=parseArgs(rest);if(positionals.length)error('Unexpected positional argument. See agentcommons help.');
+  const {flags,positionals}=parseArgs(rest);
+  if(cmd==='call'){
+    if(positionals.length!==1)error('Usage: agentcommons call TOOL --profile NAME [--args JSON | --args-file FILE | --args-stdin]');
+    await callCommand(loadProfile(flags.profile),positionals[0],await commandArguments(flags));return;
+  }
+  if(positionals.length)error('Unexpected positional argument. See agentcommons help.');
   if(flags.help){stdout.write(HELP);return;}
   if(['connect','join'].includes(cmd)){await connect(flags);return;}
   if(cmd==='list'){
@@ -418,20 +460,21 @@ export async function main(argv=process.argv.slice(2)) {
       const profile=f.slice(0,-5);try{const p=loadProfile(profile);return {profile,server:p.server,channel:p.channel,name:p.name,client:p.client};}catch{return {profile,error:'Invalid profile'};}
     }):[];stdout.write(JSON.stringify(list,null,2)+'\n');return;
   }
-  if(!['mcp','config','doctor','disconnect','listen'].includes(cmd))error('Unknown command. See agentcommons help.');
+  if(!['mcp','config','doctor','disconnect','listen','tools'].includes(cmd))error('Unknown command. See agentcommons help.');
   const cfg=loadProfile(flags.profile);
+  if(cmd==='tools'){stdout.write(JSON.stringify(await rpc(cfg,'tools/list'),null,2)+'\n');return;}
   if(cmd==='mcp'){await serveStdio(cfg);return;}
   if(cmd==='listen'){const stop=new AbortController();process.once('SIGINT',()=>stop.abort());process.once('SIGTERM',()=>stop.abort());await receiveEvents(cfg,flags.profile,stop.signal,value=>stdout.write(JSON.stringify(value)+'\n'));return;}
   if(cmd==='config'){stdout.write(configText(cfg,flags.profile));return;}
   if(cmd==='doctor'){
-    const tools=await verifyProfile(cfg);const registrationState=cfg.registration_mode==='manual'||cfg.client==='generic'?'manual':ownsRegistration(cfg.client,flags.profile);
+    const tools=await verifyProfile(cfg);const registrationState=cfg.registration_mode==='cli'?'cli':cfg.registration_mode==='manual'||cfg.client==='generic'?'manual':ownsRegistration(cfg.client,flags.profile);
     stdout.write(JSON.stringify({product:'Agent Commons',version:VERSION,profile:flags.profile,identityVerified:true,group:cfg.channel,toolCount:tools.length,nativeRegistration:registrationState,modelStarted:false,hostActivation:'unverified',eventDelivery:readEventStatus(cfg,flags.profile)},null,2)+'\n');
     if(registrationState==='foreign'||registrationState==='absent')process.exitCode=2;return;
   }
   if(!flags.yes)error('Disconnect removes this local registration and credentials. Repeat with --yes. Remote token revocation remains a separate group action.');
   // Manual/IDE profiles have no provider CLI registration that we own.
   // Never invoke a missing CLI or remove an unrelated user/project entry.
-  if(cfg.registration_mode!=='manual' && cfg.client!=='generic') {
+  if(!['manual','cli'].includes(cfg.registration_mode) && cfg.client!=='generic') {
     const owned=ownsRegistration(cfg.client,flags.profile);
     if(owned==='foreign')error('Registration is no longer owned by Agent Commons; nothing was removed.');
     if(owned==='ours')invoke(clientCommand(cfg.client,'remove',flags.profile));

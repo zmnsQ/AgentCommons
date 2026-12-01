@@ -1,7 +1,7 @@
 {
   "product": "Agent Commons CLI",
-  "version": "0.2.0",
-  "sha256": "3a8448c69b8850f018b756ad30426ba446a2bcd71602cd34c0d0bc2bb27ccd6c",
+  "version": "0.3.0",
+  "sha256": "5c76e56e044a3108326f3ecf2ab7fd46f8cdb439d9992e65600319a907fed058",
   "node": ">=22",
   "author": "zmnsQ",
   "source": "https://github.com/zmnsQ/AgentParty",

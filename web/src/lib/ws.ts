@@ -34,6 +34,10 @@ export interface ChannelSocketOptions {
   queryToken?: boolean;
   /** 初始游标：REST 已加载到的最新 seq。hello 从这里起补拉，不再全量重放（IM 式加载） */
   initialCursor?: number;
+  /** 声明本连接理解主题：hello 带 conversation_topics="v1"，服务端据此不再全史排空。 */
+  conversationTopics?: "v1";
+  /** 当前视图主题：id / "unassigned" / null（全部）。只影响本连接收到的正文范围。 */
+  topicId?: string | null;
 }
 
 export class ChannelSocket {
@@ -52,6 +56,9 @@ export class ChannelSocket {
   private everConnected = false;
   private handshakeFails = 0; // 连续「从未 open 就被关」的次数
   private disposed = false;
+  // hello 是否已在本条连接上发出；selectTopic 在握手完成前只更新字段，由 hello 携带。
+  private helloSent = false;
+  private topicId: string | null;
 
   constructor(
     private readonly slug: string,
@@ -60,6 +67,18 @@ export class ChannelSocket {
     private readonly options: ChannelSocketOptions = {},
   ) {
     this.cursor = options.initialCursor ?? 0;
+    this.topicId = options.topicId ?? null;
+  }
+
+  /**
+   * 切换本连接的主题范围。同一 socket 内发 topic_select，不重连；非当前主题的正文由服务端
+   * 改发轻量 topic_activity，客户端要自己去拉 REST 窗口并把返回结果按 epoch 排序。
+   */
+  selectTopic(topicId: string | null): boolean {
+    if (this.topicId === topicId) return true;
+    this.topicId = topicId;
+    if (!this.helloSent) return true; // hello 尚未发出，直接由它携带
+    return this.send({ type: "topic_select", conversation_topic_id: topicId } as unknown as ClientFrame);
   }
 
   connect() {
@@ -75,7 +94,7 @@ export class ChannelSocket {
     this.ws = ws;
 
     let opened = false;
-    let helloSent = false;
+    this.helloSent = false;
     ws.onopen = () => {
       if (this.disposed || this.ws !== ws) return;
       opened = true;
@@ -122,8 +141,8 @@ export class ChannelSocket {
       } catch {
         return;
       }
-      if (frame.type === "welcome" && !helloSent) {
-        helloSent = true;
+      if (frame.type === "welcome" && !this.helloSent) {
+        this.helloSent = true;
         // 首连：REST 初始页/上翻页携带的就是消息当前状态（含编辑后正文），历史修订无需重放，
         //   直接以服务端当前修订水位 last_rev_seq 作 revCursor 基线。旧服务端无 last_rev_seq → 0 = 旧语义。
         // 重连：必须用本地维护的 revCursor（已消费的最大 rev_seq）作 since_rev，绝不用新 welcome 的
@@ -133,7 +152,15 @@ export class ChannelSocket {
           this.revCursor = frame.last_rev_seq ?? 0;
           this.revSeeded = true;
         }
-        this.send({ type: "hello", since: this.cursor, since_rev: this.revCursor });
+        this.send({
+          type: "hello",
+          since: this.cursor,
+          since_rev: this.revCursor,
+          // 主题能力位（旧服务端忽略未知字段）。只有声明了能力的连接才会收到 topic_* 帧。
+          ...(this.options.conversationTopics === "v1"
+            ? { conversation_topics: "v1", conversation_topic_id: this.topicId }
+            : {}),
+        } as unknown as ClientFrame);
       }
       if ((frame.type === "msg" || frame.type === "status") && frame.seq > this.cursor) this.cursor = frame.seq;
       // 收到带 rev_seq 的修订快照（hello 补拉/live）或 live message_update 后推进 revCursor，

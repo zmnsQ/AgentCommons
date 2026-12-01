@@ -76,7 +76,7 @@ describe("group-scoped remote MCP", () => {
     const data = await payload(await handleChannelMcp(call("party_read_messages", { after: 42, limit: 3 }), "dev", identity, async (path) => {
       paths.push(path); return Response.json({ messages: [], next_after: null });
     }));
-    expect(paths).toEqual(["/api/channels/dev/messages?after=42&limit=3"]);
+    expect(paths).toEqual(["/api/channels/dev/messages?since=42&limit=3"]);
     expect(data.result.isError).toBe(false);
     const invalid = await payload(await handleChannelMcp(call("party_read_messages", { channel: "private" }), "dev", identity, unused));
     expect(invalid.result.isError).toBe(true);

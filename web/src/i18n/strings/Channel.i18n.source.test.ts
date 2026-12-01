@@ -153,7 +153,7 @@ describe("Channel i18n source guard (#350)", () => {
         // Empty conversation guidance moved to the shared welcome component;
         // preserve locale AND actual mount coverage rather than require retired copy.
         const welcome=readFileSync(resolve(import.meta.dir,"../../components/ChannelWelcome.tsx"),"utf8");
-        expect(source).toMatch(/bootstrapped && state\.messages\.length === 0 && \(\s*<ChannelWelcome/);
+        expect(source).toMatch(/bootstrapped && state\.messages\.length === 0 && \([\s\S]*?topicScope.kind !== "all"[\s\S]*?<ChannelWelcome/);
         for (const replacement of ["Studio.groupEmpty","Studio.groupEmptyHint","Studio.groupEmptyNote"]) {
           expect(welcome).toContain(`t("${replacement}")`);
           expect(StudioStrings.en[replacement]).toBeTruthy();
@@ -181,7 +181,8 @@ describe("Channel i18n source guard (#350)", () => {
     expect(callbackDependencies("loadRoles")).not.toMatch(/\[[^\]]*\bt\b[^\]]*\]/);
     expect(callbackDependencies("loadTaskLedger")).toContain('tRef.current("Channel.tasks.error.loadFailed")');
     expect(callbackDependencies("loadTaskLedger")).not.toMatch(/\[[^\]]*\bt\b[^\]]*\]/);
-    expect(source).toContain("}, [from, limit, q, searchInputErrorKey, since, slug, token]);");
+    // 主题视图是搜索范围的一部分：切主题必须重跑搜索，否则会跨主题显示命中。
+    expect(source).toContain("}, [from, limit, q, searchInputErrorKey, since, slug, token, topicScope]);");
 
     const socketStart = source.indexOf("const sock = new ChannelSocket(");
     const socketEnd = source.indexOf("\n\n", source.indexOf("}, [", socketStart));

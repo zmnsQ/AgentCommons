@@ -30,7 +30,7 @@ import { TeamShell } from "../components/team/TeamShell";
 import { buildTeamBoard } from "../lib/teamBoard";
 import { guessJoinPackHarness } from "../lib/joinPack";
 import type { CSSProperties } from "react";
-import { buildHostBoard, type Attachment, type ChannelSquad, type MsgFrame, type ParticipantRemovedFrame, type PublicDirectedDelivery, type SearchHit, type Sender, type TaskAssigneeKind, type TaskRecord, type TaskState, type TaskSummary, type WakeDelivery } from "@agentparty/shared";
+import { buildHostBoard, type Attachment, type ChannelSquad, type ClientFrame, type MsgFrame, type ParticipantRemovedFrame, type PublicDirectedDelivery, type SearchHit, type Sender, type TaskAssigneeKind, type TaskRecord, type TaskState, type TaskSummary, type WakeDelivery } from "@agentparty/shared";
 import { AgentDetailPanel } from "../components/AgentDetailModal";
 import { LiveSessionModal, hasLiveSession } from "../components/LiveSessionView";
 import { draftWithMention } from "../components/LocalOcsSessions";
@@ -47,6 +47,10 @@ import { MessageCard } from "../components/MessageCard";
 import { MentionHeaderNotice, type MentionToastItem } from "../components/MentionToast";
 import { PresenceBar } from "../components/PresenceBar";
 import { ChannelFocusBar } from "../components/ChannelFocusBar";
+import { TopicSwitcher } from "../components/channel/TopicSwitcher";
+import { useConversationTopics } from "../lib/useConversationTopics";
+import { useTopicWork } from "../lib/useTopicWork";
+import { topicScopeMessageParam, topicScopeSendTarget, type ConversationTopic, type TopicScope } from "../lib/conversationTopics";
 import { ChannelFocusPanel } from "../components/ChannelFocusPanel";
 import { CatchupPanel } from "../components/CatchupPanel";
 import {
@@ -93,7 +97,7 @@ import {
   respondDecision,
   reviseMessage,
   reviewCompletion,
-  searchMessages,
+  searchMessagesPage,
   setChannelCharter,
   setLoopGuard,
   setWorkflowGuard,
@@ -338,10 +342,22 @@ export function ChannelPage({
   const [detailsRosterOpen,setDetailsRosterOpen]=useState(false);
   const [workspaceFiles,setWorkspaceFiles]=useState(false);
   const lastWorkspaceAction=useRef(0);
-  const [draft, setDraft] = useState("");
-  // 附件（#176）：已上传待随下一条消息发出的引用（attachments）+ 在途/失败的每文件上传态（uploads）。
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [uploads, setUploads] = useState<UploadItem[]>([]);
+  // 主题视图：每人各选各的。scope 只决定「我这一屏看什么」，绝不决定消息归属。
+  const topics = useConversationTopics({ token, slug, accountKey, enabled: !state.archived });
+  const topicScope: TopicScope = topics.scope;
+  // 草稿/附件/在途上传按主题键控：切主题不丢输入，也不会把 A 的附件带进 B。
+  const work = useTopicWork(
+    { server: apiBase(), account: accountKey ?? "anon", channel: slug },
+    topics.scopeKey,
+  );
+  const draft = work.draft;
+  const replyTo = work.replyTo;
+  const attachments = work.attachments;
+  const uploads = work.uploads;
+  const setDraft = work.setDraft;
+  const setReplyTo = work.setReplyTo;
+  const setAttachments = work.setAttachments;
+  const clearScopeUploads = work.clearUploads;
   // 失败重试要拿回原始 File；uploads 里只存元数据，File 本体放这个 ref（不进 render）。
   const uploadFilesRef = useRef<Map<string, File>>(new Map());
   const [search, setSearch] = useState("");
@@ -349,6 +365,9 @@ export function ChannelPage({
   const [searchSince, setSearchSince] = useState("");
   const [searchLimit, setSearchLimit] = useState("100");
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  // 服务端每页扫描有上限：空命中 ≠ 没有结果，要能带着 before=next_before 继续。
+  const [searchNextBefore, setSearchNextBefore] = useState<number | null>(null);
+  const [searchHasMore, setSearchHasMore] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [guardResetting, setGuardResetting] = useState(false);
@@ -395,6 +414,12 @@ export function ChannelPage({
   const channelRolesRequestRef = useRef(0);
   const [channelSquads, setChannelSquads] = useState<ChannelSquad[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
+  // 主题视图默认只看关联任务；「全部任务」仍是跨主题管理入口。任务本身不迁移、ID/权限不变。
+  const [taskScopeOnly, setTaskScopeOnly] = useState(true);
+  // 任务过滤交给服务端：前端只在已加载集合里筛会漏掉旧主题的任务。
+  const taskTopicFilter = topics.listing?.topics_enabled === true && taskScopeOnly && topicScope.kind !== "all"
+    ? (topicScope.kind === "topic" ? topicScope.id : "unassigned")
+    : undefined;
   const [taskSummary, setTaskSummary] = useState<TaskSummary | null>(null);
   const [tasksLoading, setTasksLoading] = useState(false);
   const taskLedgerRequestRef = useRef(0);
@@ -490,7 +515,7 @@ export function ChannelPage({
   useEffect(() => {
     if (activePanel !== null) skipPanelFocusRestoreRef.current = false;
   }, [activePanel]);
-  const [replyTo, setReplyTo] = useState<number | null>(null);
+  // replyTo 已随草稿一起按主题隔离（见上方 useTopicWork），这里不再单独持有一份。
   const [editingSeq, setEditingSeq] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [editSaving, setEditSaving] = useState(false);
@@ -542,7 +567,8 @@ export function ChannelPage({
   const streamRef = useRef<HTMLDivElement | null>(null);
   // 每条已写出 ws 的待发消息一个条目，按客户端自增 id 标识；服务端每回一个终局帧（sent 或 error）
   // 就按 id 精确摘掉队头一条。用 id 而非无脑 shift：即便同一次归约被 React 触发两次也幂等（issue #633）。
-  const pendingSendsRef = useRef<Array<{ id: number; draft: string; replyTo: number | null }>>([]);
+  // 每条待发都记住它发出去时的作用域：ack 可能晚于用户切主题，清理必须回到原主题。
+  const pendingSendsRef = useRef<Array<{ id: number; draft: string; replyTo: number | null; scopeKey: string }>>([]);
   const pendingSendIdRef = useRef(0);
   const stickBottom = useRef(true);
   const readingAnchorRef = useRef<ReadingAnchor | null>(null);
@@ -810,7 +836,10 @@ export function ChannelPage({
   const loadTaskLedger = useCallback(() => {
     const requestId = ++taskLedgerRequestRef.current;
     setTasksLoading(true);
-    return Promise.all([fetchTasks(token, slug), fetchTaskSummary(token, slug)])
+    return Promise.all([
+      fetchTasks(token, slug, { conversationTopicId: taskTopicFilter }),
+      fetchTaskSummary(token, slug),
+    ])
       .then(([items, summary]) => {
         if (requestId !== taskLedgerRequestRef.current) return;
         setTasks(items);
@@ -827,7 +856,7 @@ export function ChannelPage({
       .finally(() => {
         if (requestId === taskLedgerRequestRef.current) setTasksLoading(false);
       });
-  }, [slug, token]);
+  }, [slug, token, taskTopicFilter]);
 
   const loadTaskSummary = useCallback(() => {
     return fetchTaskSummary(token, slug)
@@ -893,6 +922,7 @@ export function ChannelPage({
       ...(input.desc === "" ? {} : { desc: input.desc }),
       priority: input.priority,
       assignee: input.assignee,
+      conversation_topic_id: topicScopeSendTarget(topicScope),
       ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
     })
       .then((task) => {
@@ -988,6 +1018,8 @@ export function ChannelPage({
         t("Channel.tasks.fromMessageTitle", { sender: message.sender.name, seq: message.seq }),
       ),
       anchor_seqs: [message.seq],
+      // 任务跟着消息的主题走；没主题的消息建出的任务是未关联，不猜“最近主题”。
+      conversation_topic_id: (message as unknown as { conversation_topic_id?: string | null }).conversation_topic_id ?? null,
     })
       .then((task) => {
         taskLedgerRequestRef.current += 1;
@@ -1177,7 +1209,10 @@ export function ChannelPage({
     // 服务端把整段历史当 live 帧重放，10 天前的老 @ 当场弹通知。游标只单调前进。
     setOlderStatus("idle");
     setHistoryError(null);
-    fetchMessagesWithRetry(token, slug, { before: Number.MAX_SAFE_INTEGER, limit: PAGE_SIZE })
+    // 切主题 = 换一组消息：先清空上一视图的窗口。presence/participants/传输游标都是频道级事实，
+    // 由 topic_reset 保留（同时也修掉了“两个主题的正文混在一屏”的可能）。
+    dispatch({ type: "topic_reset" });
+    fetchMessagesWithRetry(token, slug, { before: Number.MAX_SAFE_INTEGER, limit: PAGE_SIZE, conversationTopicId: topicScopeMessageParam(topicScope) })
       .then((msgs) => {
         if (request !== initialHistoryRequestRef.current) return;
         setHistoryError(null);
@@ -1210,7 +1245,7 @@ export function ChannelPage({
         setOlderStatus("end");
         setBootstrapped(true);
       });
-  }, [slug, token]);
+  }, [slug, token, topicScope]);
 
   useEffect(() => {
     void loadInitialPage();
@@ -1219,6 +1254,17 @@ export function ChannelPage({
     };
   }, [loadInitialPage]);
 
+  // 主题的“最新值”引用：WS 回调与重连不能捕获旧闭包，也不能把 topic 放进 socket 依赖
+  //（那会在切换时重连，违背“同一条 socket 发 topic_select”）。
+  const topicScopeRef = useRef<TopicScope>(topicScope);
+  topicScopeRef.current = topicScope;
+  const topicIngestRef = useRef(topics.ingestFrame);
+  topicIngestRef.current = topics.ingestFrame;
+  const topicResyncRef = useRef(loadInitialPage);
+  topicResyncRef.current = loadInitialPage;
+  const topicNotifyRef = useRef(topics.notifyChanged);
+  topicNotifyRef.current = topics.notifyChanged;
+
   useEffect(() => {
     if (!bootstrapped) return;
     const sock = new ChannelSocket(
@@ -1226,6 +1272,55 @@ export function ChannelPage({
       token,
       {
         onFrame: (frame) => {
+          // 主题协议帧（旧服务端不会发）：轻量的活动通知只更新计数，绝不进当前消息流；
+          // history_page 表示服务端没有全量回放，客户端以自己的有界 REST 窗口重建。
+          const topicFrame = frame as unknown as { type: string; conversation_topic_id?: string | null; seq?: number };
+          if (topicFrame.type === "topic_activity") {
+            // kind/rev_seq 必须透传：状态帧与编辑不是新内容，不能涨未读。
+            topicIngestRef.current(
+              {
+                seq: typeof topicFrame.seq === "number" ? topicFrame.seq : 0,
+                conversation_topic_id: topicFrame.conversation_topic_id ?? null,
+                kind: (topicFrame as unknown as { kind?: string }).kind,
+                rev_seq: (topicFrame as unknown as { rev_seq?: number }).rev_seq,
+              },
+              { viewing: !document.hidden && stickBottom.current },
+            );
+            return;
+          }
+          if (topicFrame.type === "topic_history_page") {
+            topicResyncRef.current();
+            return;
+          }
+          if (topicFrame.type === "topics_changed") {
+            // 别人新建/改名：节流合并成一次列表重拉，不打爆接口。
+            topicNotifyRef.current((topicFrame as unknown as { topic_id?: string }).topic_id ?? "");
+            return;
+          }
+          // 所有 msg/status/message_update 都带 conversation_topic_id（legacy 存量由服务端按 cutoff 解析）。
+          const scopeNow = topicScopeRef.current;
+          const inScope = (topicId: string | null): boolean =>
+            scopeNow.kind === "all" ||
+            (scopeNow.kind === "unassigned" && topicId === null) ||
+            (scopeNow.kind === "topic" && topicId === scopeNow.id);
+          if (frame.type === "msg") {
+            const frameTopic = (frame as unknown as { conversation_topic_id?: string | null }).conversation_topic_id ?? null;
+            // 未读只统计真正的消息，状态帧不是“内容”；正在看且贴底的不算未读。
+            topicIngestRef.current(
+              { seq: frame.seq, conversation_topic_id: frameTopic, kind: frame.kind, rev_seq: (frame as unknown as { rev_seq?: number }).rev_seq },
+              { viewing: !document.hidden && stickBottom.current },
+            );
+            // 别的主题的正文不得混进当前视图；计数已由 ingestFrame 更新。
+            if (!inScope(frameTopic)) return;
+          }
+          if (frame.type === "status") {
+            const frameTopic = (frame as unknown as { conversation_topic_id?: string | null }).conversation_topic_id ?? null;
+            if (!inScope(frameTopic)) return;
+          }
+          if (frame.type === "message_update") {
+            const frameTopic = (frame.message as unknown as { conversation_topic_id?: string | null }).conversation_topic_id ?? null;
+            if (!inScope(frameTopic)) return;
+          }
           if (frame.type === "participant_removed") {
             applyAuthoritativeParticipantRemoval(frame);
             return;
@@ -1378,7 +1473,14 @@ export function ChannelPage({
           else dispatch({ type: "fatal", reason });
         },
       },
-      { queryToken: shareMode, initialCursor: initialCursorRef.current },
+      {
+        queryToken: shareMode,
+        initialCursor: initialCursorRef.current,
+        conversationTopics: "v1",
+        topicId: topicScopeRef.current.kind === "topic"
+          ? topicScopeRef.current.id
+          : topicScopeRef.current.kind === "unassigned" ? "unassigned" : null,
+      },
     );
     sockRef.current = sock;
     sock.connect();
@@ -1398,6 +1500,13 @@ export function ChannelPage({
     loadTaskLedger,
     observePendingDecisionFrame,
   ]);
+
+  // 同一 socket 内切主题：只发 topic_select，不重连、不取消队列。握手未完成时由 hello 携带。
+  useEffect(() => {
+    if (!topics.listing?.topics_enabled) return;
+    const id = topicScope.kind === "topic" ? topicScope.id : topicScope.kind === "unassigned" ? "unassigned" : null;
+    sockRef.current?.selectTopic(id);
+  }, [topicScope, topics.listing?.topics_enabled]);
 
   useEffect(() => {
     const onPopState = () => setAgentFilter(parseAgentFilter(window.location.search));
@@ -1441,6 +1550,15 @@ export function ChannelPage({
     },
     [shareMode],
   );
+
+  // 主题阅读进度：只在页面可见且贴底看到最新时上报；「全部」没有归属，不上报。
+  useEffect(() => {
+    if (!topics.listing?.topics_enabled) return;
+    if (document.hidden || lastSeq <= 0) return;
+    if (!stickBottom.current) return;
+    topics.reportVisible(lastSeq);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastSeq, topics.listing?.topics_enabled, topics.scopeKey]);
 
   useEffect(() => {
     if (shouldMarkSeen(document.hidden, stickBottom.current)) sendSeen(lastSeq);
@@ -1529,7 +1647,7 @@ export function ChannelPage({
     loadingOlderRef.current = true;
     setOlderStatus("loading");
     const request = ++olderHistoryRequestRef.current;
-    void settleCurrentRequest(fetchMessages(token, slug, { before: oldest, limit: PAGE_SIZE }),
+    void settleCurrentRequest(fetchMessages(token, slug, { before: oldest, limit: PAGE_SIZE, conversationTopicId: topicScopeMessageParam(topicScope) }),
       () => request === olderHistoryRequestRef.current, {
       success: (msgs) => {
         if (msgs.length < PAGE_SIZE) hasMoreRef.current = false;
@@ -1554,7 +1672,7 @@ export function ChannelPage({
         loadingOlderRef.current = false;
       },
     });
-  }, [token, slug]);
+  }, [token, slug, topicScope]);
 
   const onScroll = useCallback(() => {
     const el = streamRef.current;
@@ -1585,8 +1703,9 @@ export function ChannelPage({
     if (state.lastSentSeq <= 0) return;
     const submitted = reconcilePendingSend();
     if (submitted === undefined) return;
-    setDraft((current) => (current === submitted.draft ? "" : current));
-    setReplyTo((current) => (current === submitted.replyTo ? null : current));
+    // 只清「发出去的那个主题」的草稿；用户此刻可能已经在别的主题里输入，
+    // 甚至两个主题正文一模一样，也不能用当前视图去比对。
+    work.applySentAck(submitted.scopeKey, submitted.draft, submitted.replyTo);
   }, [state.lastSentSeq, reconcilePendingSend]);
 
   // 服务端 error 帧（loop_guard / rate_limited / too_large / unauthorized / archived）即一次 send 被拒：
@@ -1609,6 +1728,17 @@ export function ChannelPage({
     // 命中的照常路由/唤醒，未命中的（如自然语言「@我」）由服务端降级为文本，绝不硬拒整条发送。
     // 权威 mentions 留空，与 CLI/Worker 共享同一条「显式 vs 正文」契约。
     const bodyMentions = parseDraftMentions(body, mentionNames);
+    // 归属由显式作用域决定：在「全部/未归类」里发就是未归类，绝不因为“正在看某个主题”而推断。
+    const topicTarget = topicScopeSendTarget(topicScope);
+    // 回复归属跟随父消息。跨主题回复不让它静默改投，也不发出去才被服务端拒：先拦下来并保留草稿。
+    if (replyTo !== null && topicTarget !== null) {
+      const parent = state.messages.find((message) => message.seq === replyTo);
+      const parentTopic = (parent as unknown as { conversation_topic_id?: string | null } | undefined)?.conversation_topic_id ?? null;
+      if (parent !== undefined && parentTopic !== null && parentTopic !== topicTarget) {
+        dispatch({ type: "send_failed", message: tRef.current("Topics.replyConflict") });
+        return;
+      }
+    }
     const ok =
       sockRef.current?.send({
         type: "send",
@@ -1617,29 +1747,33 @@ export function ChannelPage({
         mentions: [],
         ...(bodyMentions.length > 0 ? { body_mentions: bodyMentions } : {}),
         reply_to: replyTo,
+        // 「全部/未归类」不显式传字段：既保持旧契约，也让服务端按 reply_to 决定归属。
+        ...(topicTarget === null ? {} : { conversation_topic_id: topicTarget }),
         ...(attachments.length > 0 ? { attachments } : {}),
-      }) ?? false;
+      } as ClientFrame) ?? false;
     // ⌘⏎ 不受按钮 disabled 门控，断线窗口内发送失败要内联提示（草稿保留）
     if (ok) {
-      pendingSendsRef.current.push({ id: ++pendingSendIdRef.current, draft, replyTo });
+      pendingSendsRef.current.push({ id: ++pendingSendIdRef.current, draft, replyTo, scopeKey: topics.scopeKey });
       // 附件已落 R2，ws 已接收帧 → 乐观清空待发引用（失败上传一并丢弃，失败时保留草稿由 ack 逻辑处理）
       setAttachments([]);
-      setUploads([]);
-      uploadFilesRef.current.clear();
+      clearScopeUploads();
+      // 只摘掉本次发送所在主题的上传 File；别的主题在途/失败的要留着，切回去才能重试。
+      for (const upload of uploads) uploadFilesRef.current.delete(upload.id);
     } else {
       dispatch({ type: "send_failed", message: tRef.current("Channel.error.sendNotConnected") });
     }
-  }, [draft, replyTo, attachments, uploads, mentionNames]);
+    // 依赖必须完整：闭包里带着 topicScope/state.messages，漏掉就可能在切主题后把 B 的消息发进 A。
+  }, [draft, replyTo, attachments, uploads, mentionNames, topicScope, topics.scopeKey, state.messages, setAttachments, clearScopeUploads]);
 
   // 单文件上传：先落一条 uploading 态，成功转入 attachments、失败转 error 态（可重试）。
   const runUpload = useCallback(
     async (id: string, file: File) => {
-      setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, status: "uploading", error: undefined } : u)));
+      work.retryUpload(id);
       try {
         const meta = await uploadAttachment(token, slug, file);
         uploadFilesRef.current.delete(id);
-        setUploads((prev) => prev.filter((u) => u.id !== id));
-        setAttachments((prev) => (prev.some((a) => a.key === meta.key) ? prev : [...prev, meta]));
+        // 上传结果回到它所属主题的草稿；中途切主题也不能写到当前视野里。
+        work.completeUpload(id, meta);
       } catch (err) {
         if (err instanceof AuthError) {
           authFailedRef.current(tRef.current("Channel.error.tokenRevoked"));
@@ -1651,7 +1785,7 @@ export function ChannelPage({
             : err instanceof ForbiddenError
               ? tRef.current("Channel.upload.forbidden")
               : tRef.current("Channel.upload.failed");
-        setUploads((prev) => prev.map((u) => (u.id === id ? { ...u, status: "error", error } : u)));
+        work.failUpload(id, error);
       }
     },
     [token, slug],
@@ -1663,7 +1797,7 @@ export function ChannelPage({
       for (const file of Array.from(files)) {
         const id = crypto.randomUUID();
         uploadFilesRef.current.set(id, file);
-        setUploads((prev) => [...prev, { id, filename: file.name, size: file.size, status: "uploading" }]);
+        work.beginUpload({ id, filename: file.name, size: file.size });
         void runUpload(id, file);
       }
     },
@@ -1680,13 +1814,47 @@ export function ChannelPage({
 
   const onCancelUpload = useCallback((id: string) => {
     uploadFilesRef.current.delete(id);
-    setUploads((prev) => prev.filter((u) => u.id !== id));
+    work.dropUpload(id);
   }, []);
 
   const onRemoveAttachment = useCallback((key: string) => {
-    setAttachments((prev) => prev.filter((a) => a.key !== key));
-  }, []);
+    work.removeAttachment(key);
+  }, [work]);
 
+  // 启用主题后，全局 read_cursor 只能证明「这个连接收到了」，证明不了「这个人看过这个主题」，
+  // 所以逐条人类已读标识必须收起；agent 的投递回执语义不变，继续显示。
+  // 委托命名：先授予（revision 校验），成功后由当前连接在该主题里发一条 @ 指令。
+  // 失败不回滚聊天、不阻塞发送；撤销（agent=null）只撤权，不发消息。
+  const delegateTopic = useCallback(async (topic: ConversationTopic, agentName: string | null) => {
+    const granted = await topics.delegate(topic, agentName);
+    if (agentName === null) return;
+    const body = [
+      `请整理本主题的标题与进度摘要，然后调用 commons_update_topic。`,
+      `参数：{"conversation_topic_id":"${granted.id}","expected_revision":${granted.revision},"title":"…","summary":"…","summary_source_seqs":[本主题内引用的 seq]}`,
+      "只依据本主题的内容，不要引用其他主题；人工改名优先于你的结果。",
+    ].join("\n");
+    const ok = sockRef.current?.send({
+      type: "send",
+      kind: "message",
+      body,
+      mentions: [],
+      body_mentions: [agentName],
+      reply_to: null,
+      conversation_topic_id: granted.id,
+    } as ClientFrame) ?? false;
+    // 授权成功但通知没发出去：不能让面板显示"已唤醒"。抛出可读原因，面板保留可重试状态。
+    if (!ok) throw new Error(tRef.current("Topics.delegateNotSent"));
+  }, [topics]);
+  const delegatableAgentNames = [...new Set(channelIdentities.filter(identity => identity.kind === "agent" && identity.name !== "system").map(identity => identity.name))];
+  const topicsEnabled = topics.listing?.topics_enabled === true;
+  const agentReadCursors = topicsEnabled
+    ? Object.fromEntries(Object.entries(state.readCursors).filter(([, cursor]) => cursor.kind !== "human"))
+    : state.readCursors;
+  const agentParticipants = topicsEnabled
+    ? state.participants.filter((participant) => participant.kind !== "human")
+    : state.participants;
+  // 列表已经是服务端按主题筛过的结果，这里不再二次过滤（否则会把分页外的任务误藏）。
+  const scopedTasks = tasks;
   const canWrite = state.self !== null && !state.archived && !state.readonly;
   // 谁能回应决策（#284）：人类账号会话（canMintAgent ⟹ me.role==="human"）或频道 moderator。
   // 服务端才是权威（human OR moderator）；这里只决定是否给这位查看者渲染选项按钮。
@@ -2699,6 +2867,7 @@ export function ChannelPage({
         loadAround: (targetSeq) => fetchMessages(token, slug, {
           around: targetSeq,
           limit: PAGE_SIZE,
+          conversationTopicId: topicScopeMessageParam(topicScope),
         }),
       });
       if (request !== messageNavigationRequestRef.current) return false;
@@ -2812,7 +2981,7 @@ export function ChannelPage({
       online={selectedTeamMember.runtime.online}
       presence={selectedTeamMember.runtime.presence}
       messages={state.messages}
-      tasks={tasks}
+      tasks={scopedTasks}
       liveSession={state.liveSessions[selectedTeamMember.name] ?? null}
       onOpenLiveSession={openLiveSession}
       onOpenTask={openFocusedTask}
@@ -2853,6 +3022,8 @@ export function ChannelPage({
     }
     if (searchInputErrorKey !== null || since === null || limit === null) {
       setSearchHits([]);
+      setSearchHasMore(false);
+      setSearchNextBefore(null);
       setSearchLoading(false);
       setSearchError(null);
       return;
@@ -2861,14 +3032,23 @@ export function ChannelPage({
     const timer = window.setTimeout(() => {
       setSearchLoading(true);
       setSearchError(null);
-      searchMessages(
+      searchMessagesPage(
         token,
         slug,
-        { query: q, from: from === "" ? undefined : from, since, limit },
+        {
+          query: q,
+          from: from === "" ? undefined : from,
+          since,
+          limit,
+          // 主题视图内默认只搜本主题；「全部」才跨主题，且点击结果仍按 seq 定位。
+          conversationTopicId: topicScopeMessageParam(topicScope),
+        },
         controller.signal,
       )
-        .then((hits) => {
-          setSearchHits(hits);
+        .then((page) => {
+          setSearchHits(page.hits);
+          setSearchNextBefore(page.nextBefore);
+          setSearchHasMore(page.hasMore);
           setSearchError(null);
         })
         .catch((err: unknown) => {
@@ -2886,7 +3066,38 @@ export function ChannelPage({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [from, limit, q, searchInputErrorKey, since, slug, token]);
+  }, [from, limit, q, searchInputErrorKey, since, slug, token, topicScope]);
+
+  // 继续查找：保持同一组 q/from/since/limit 与主题范围，只把 before 推进到 next_before。
+  const searchMore = useCallback(() => {
+    if (searchNextBefore === null || !searchHasMore || searchLoading) return;
+    const since = nonNegativeInt(searchSince);
+    const limit = positiveInt(searchLimit, 100, 500);
+    if (since === null || limit === null) return;
+    setSearchLoading(true);
+    searchMessagesPage(token, slug, {
+      query: search,
+      from: searchFrom === "" ? undefined : searchFrom,
+      since,
+      before: searchNextBefore,
+      limit,
+      conversationTopicId: topicScopeMessageParam(topicScope),
+    })
+      .then((page) => {
+        setSearchHits((current) => {
+          const known = new Set(current.map((hit) => hit.seq));
+          return [...current, ...page.hits.filter((hit) => !known.has(hit.seq))];
+        });
+        setSearchNextBefore(page.nextBefore);
+        setSearchHasMore(page.hasMore);
+        setSearchError(null);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof AuthError) authFailedRef.current(tRef.current("Channel.error.tokenRevoked"));
+        else setSearchError(tRef.current("Channel.search.error.failed"));
+      })
+      .finally(() => setSearchLoading(false));
+  }, [searchNextBefore, searchHasMore, searchLoading, searchSince, searchLimit, search, searchFrom, token, slug, topicScope]);
 
   // 私有频道拒入（spec §3）：ws 已停止重连，给一条友好红条，不留空白 / 不无限转圈
   if (state.forbidden) {
@@ -2929,6 +3140,8 @@ export function ChannelPage({
         searchInputError={searchInputError}
         searchError={searchError}
         jumpError={messageNavigationError}
+        searchHasMore={searchHasMore}
+        onSearchMore={searchMore}
         onSearch={(value) => {
           messageNavigationRequestRef.current += 1;
           cancelPendingMessageNavigation();
@@ -2985,6 +3198,56 @@ export function ChannelPage({
         onOpenSearch={() => openPanel("search")}
         searchActive={q !== "" || agentFilterActive || completionOnly}
         onAddAgent={canMintAgent&&accountKey!==null&&!state.archived?()=>setAdminSurface("agentJoin",true):undefined}/>
+      {topics.error !== null && topics.listing === null && topicScope.kind !== "all" && (
+        // 用户已经选了具体主题：加载失败不能静默退回「全部」，否则私选视图会变成混合上下文。
+        <div className="channel-topic-error" role="alert">
+          <span>{t("Topics.loadPackFailed")}</span>
+          <button type="button" className="d-btn d-btn-ghost topic-inline-btn" onClick={() => void topics.reload()}>
+            {t("Topics.retry")}
+          </button>
+          <button type="button" className="d-btn d-btn-ghost topic-inline-btn" onClick={() => topics.selectScope({ kind: "all" })}>
+            {t("Topics.all")}
+          </button>
+        </div>
+      )}
+      {topics.listing !== null && !state.archived && (
+        <div className="channel-topic-bar">
+          <TopicSwitcher
+            canCreate={canWrite}
+            listing={topics.listing}
+            scope={topicScope}
+            loading={topics.loading}
+            error={topics.error}
+            onSelect={topics.selectScope}
+            onCreate={(title) => topics.create(title).then(() => undefined)}
+            onRename={topics.rename}
+            onSetStatus={topics.setStatus}
+            onRetry={() => void topics.reload()}
+            hasMore={topics.hasMore}
+            onLoadMore={topics.loadMore}
+            onSaveSummary={topics.saveSummary}
+            delegatableAgents={delegatableAgentNames}
+            onDelegate={delegateTopic}
+            onJumpToSeq={(seq) => void navigateToMessage(seq)}
+          />
+          {topicScope.kind === "topic" && topics.listing.unassigned.unread_count > 0 && (
+            <button type="button" className="topic-task-filter" onClick={() => topics.selectScope({ kind: "unassigned" })}>
+              {t("Topics.unassignedNotice")} ({topics.listing.unassigned.unread_count >= 100 ? "99+" : topics.listing.unassigned.unread_count})
+            </button>
+          )}
+          {topicScope.kind !== "all" && (
+            <button
+              type="button"
+              className="topic-task-filter"
+              aria-pressed={taskScopeOnly}
+              title={t("Topics.tasksScopedHint")}
+              onClick={() => setTaskScopeOnly((value) => !value)}
+            >
+              {taskScopeOnly ? t("Topics.tasksScoped") : t("Topics.tasksAll")}
+            </button>
+          )}
+        </div>
+      )}
       {(channelFocus.waitingOnMe.length > 0 || hostBoardActionableInHeader) && (
         <div className="channel-attention-strip">
           <ChannelFocusBar
@@ -3400,7 +3663,7 @@ export function ChannelPage({
           )}
           {activePanel === "tasks" && (
             <TaskLedgerPanel
-              tasks={tasks}
+              tasks={scopedTasks}
               loading={tasksLoading}
               error={tasksError}
               canWrite={canWrite}
@@ -3548,8 +3811,8 @@ export function ChannelPage({
                   identityDisplay={identityDisplay}
                   receipts={receiptsBySeq.get(item.message.seq)}
                   deliveries={deliveriesBySeq.get(item.message.seq)}
-                  readCursors={state.readCursors}
-                  participants={state.participants}
+                  readCursors={topicsEnabled ? agentReadCursors : state.readCursors}
+                  participants={topicsEnabled ? agentParticipants : state.participants}
                   canModerate={canModerate}
                   presence={state.presence}
                   agentRoles={channelRolesByName}
@@ -3585,8 +3848,8 @@ export function ChannelPage({
                   identityDisplay={identityDisplay}
                   receiptsBySeq={receiptsBySeq}
                   deliveriesBySeq={deliveriesBySeq}
-                  readCursors={state.readCursors}
-                  participants={state.participants}
+                  readCursors={topicsEnabled ? agentReadCursors : state.readCursors}
+                  participants={topicsEnabled ? agentParticipants : state.participants}
                   canModerate={canModerate}
                   editingSeq={editingSeq}
                   editDraft={editDraft}
@@ -3613,7 +3876,8 @@ export function ChannelPage({
               ),
             )}
         {bootstrapped && state.messages.length === 0 && (
-          <ChannelWelcome onConnect={canMintAgent && accountKey !== null ? ()=>setAdminSurface("agentJoin", true) : undefined}/>
+          topicScope.kind !== "all" ? <p className="d-empty" role="status">{t("Topics.noMessages")}</p>
+            : <ChannelWelcome onConnect={canMintAgent && accountKey !== null ? ()=>setAdminSurface("agentJoin", true) : undefined}/>
         )}
         {state.messages.length > 0 && visibleMessages.length === 0 && (
           <p className="d-empty" role="status" aria-live="polite">

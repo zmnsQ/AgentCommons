@@ -16,13 +16,40 @@ async function fixture(fn) {
  for(const client of ['codex','codebuddy','claude']) {
   const p=join(bin,client);writeFileSync(p,`#!/usr/bin/env node\nconst fs=require('fs');const p=process.env.AC_TEST_LOG;const args=process.argv.slice(2);if(args[0]==='--version'){console.log('test-only');process.exit(0);}if(args[1]==='get'){if(!fs.existsSync(p)){if(process.argv[1].endsWith('codebuddy')){console.error('MCP server '+JSON.stringify(args[2])+' not found in any scope');process.exit(0);}process.exit(1);}const saved=JSON.parse(fs.readFileSync(p,'utf8'));if(args.includes('--json')){const split=saved.indexOf('--'),env=saved[saved.indexOf('--env')+1];console.log(JSON.stringify({transport:{command:saved[split+1],args:saved.slice(split+2),env:{AGENT_COMMONS_HOME:env.slice(env.indexOf('=')+1)}}}));}else console.log(JSON.stringify(saved));}else if(args[1]==='add'){fs.writeFileSync(p,JSON.stringify(args));}else if(args[1]==='remove'){if(fs.existsSync(p))fs.unlinkSync(p);}else process.exit(2);`);chmodSync(p,0o755);
  }
- const calls=[];let wrongIdentity=false;
+ const calls=[];let wrongIdentity=false,toolFailure=false;
  const server=createServer(async(req,res)=>{let raw='';for await(const c of req)raw+=c;calls.push({url:req.url,body:raw,auth:req.headers.authorization});res.setHeader('content-type','application/json');
   if(req.url==='/api/me')res.end(JSON.stringify({name:'qa-code',role:'agent',kind:'agent',channel_scope:wrongIdentity?'other':'qa'}));
-  else {const q=JSON.parse(raw);const result=q.method==='initialize'?{protocolVersion:'2025-06-18',serverInfo:{name:'server',version:'test'},capabilities:{tools:{}}}:q.method==='tools/list'?{tools:[{name:'party_profile',description:'AgentParty identity',inputSchema:{type:'object'},annotations:{readOnlyHint:true}},{name:'party_send_message',description:'Write',inputSchema:{type:'object'},annotations:{readOnlyHint:false}}]}:{content:[{type:'text',text:JSON.stringify({name:q.params.name,channel:'qa'})}]};res.end(JSON.stringify({jsonrpc:'2.0',id:q.id,result}));}
+  else {const q=JSON.parse(raw);const result=q.method==='initialize'?{protocolVersion:'2025-06-18',serverInfo:{name:'server',version:'test'},capabilities:{tools:{}}}:q.method==='tools/list'?{tools:[{name:'party_profile',description:'AgentParty identity',inputSchema:{type:'object'},annotations:{readOnlyHint:true}},{name:'party_send_message',description:'Write',inputSchema:{type:'object'},annotations:{readOnlyHint:false}}]}:{isError:toolFailure,content:[{type:'text',text:JSON.stringify({name:q.params.name,channel:'qa'})}]};res.end(JSON.stringify({jsonrpc:'2.0',id:q.id,result}));}
  });await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin=`http://127.0.0.1:${server.address().port}`;
- try{await fn({home,env,origin,calls,wrong:()=>{wrongIdentity=true;}});}finally{await new Promise(resolve=>server.close(resolve));rmSync(home,{recursive:true,force:true});}
+ try{await fn({home,env,origin,calls,wrong:()=>{wrongIdentity=true;},fail:()=>{toolFailure=true;}});}finally{await new Promise(resolve=>server.close(resolve));rmSync(home,{recursive:true,force:true});}
 }
+
+test('shell-only personal agent connects and calls tools without a host MCP registration',()=>fixture(async f=>{
+ const setup=await run(flags(f.origin,'generic').concat('--cli-only'),f.env,secret);
+ assert.equal(setup.code,0,setup.err);const {profile}=JSON.parse(setup.out);
+ assert.ok(!existsSync(join(f.home,'.agentcommons','profiles',profile+'.mcp.json')));
+ assert.ok(!existsSync(f.env.AC_TEST_LOG));
+ const listed=await run(['tools','--profile',profile],f.env);
+ assert.equal(listed.code,0,listed.err);assert.ok(JSON.parse(listed.out).tools.length>0);
+ const args={body:'中文\n`literal` $(not-a-shell)',idempotency_key:'shell:1',mentions:['peer']};
+ const sent=await run(['call','commons_send_message','--profile',profile,'--args-stdin'],f.env,JSON.stringify(args));
+ assert.equal(sent.code,0,sent.err);assert.equal(JSON.parse(sent.out).isError,false);
+ const last=JSON.parse(f.calls.at(-1).body);assert.deepEqual(last.params.arguments,args);
+ assert.ok(!sent.out.includes(secret));assert.ok(!sent.err.includes(secret));
+ f.fail();const denied=await run(['call','commons_profile','--profile',profile],f.env);
+ assert.equal(denied.code,1);assert.equal(JSON.parse(denied.out).isError,true);
+}));
+
+test('CLI validates JSON inputs before dispatch and preserves file payloads',()=>fixture(async f=>{
+ const setup=await run(flags(f.origin,'generic').concat('--cli-only'),f.env,secret);const {profile}=JSON.parse(setup.out);
+ for(const extra of [['--args','[]'],['--args','bad'],['--args','{}','--args-stdin']]){
+   const before=f.calls.length;const result=await run(['call','commons_profile','--profile',profile,...extra],f.env,'{}');
+   assert.equal(result.code,1);assert.equal(f.calls.length,before);
+ }
+ const file=join(f.home,'request.json');writeFileSync(file,JSON.stringify({after:42,limit:3}));
+ const result=await run(['call','commons_read_messages','--profile',profile,'--args-file',file],f.env);
+ assert.equal(result.code,0,result.err);assert.deepEqual(JSON.parse(f.calls.at(-1).body).params.arguments,{after:42,limit:3});
+}));
 const flags=(origin,client='codebuddy')=>['connect','--server',origin,'--allow-localhost','--channel','qa','--name','qa-code','--client',client,'--yes','--token-stdin'];
 test('argument validation rejects token flags, duplicates and incomplete options',()=>{
  assert.throws(()=>parseArgs(['--token','secret']));assert.throws(()=>parseArgs(['--name','x','--name','y']));assert.throws(()=>parseArgs(['--server']));assert.equal(parseArgs(['--yes','--client','codex']).flags.client,'codex');

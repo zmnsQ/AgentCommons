@@ -66,7 +66,7 @@ import {
   unreadFromCursor,
   writeStatuslineCache,
 } from "../statusline-cache";
-import { ackDelivery, downloadAttachment, ensureProjectAgentChannelRuntime, fetchChannelCharter, fetchMe, fetchMessages, fetchRecentMessages, fetchServerVersion, listProjectAgentInvites, mintProjectAgentRuntimeToken, postMessage, RestError, uploadAttachment, type ChannelCharter, type ChannelProjectAgentInvite, type Identity, type ProjectAgentChannelRuntime, type ProjectAgentProfile } from "../rest";
+import { ackDelivery, downloadAttachment, ensureProjectAgentChannelRuntime, fetchConversationTopicProgress, fetchChannelCharter, fetchMe, fetchMessages, fetchRecentMessages, fetchServerVersion, listProjectAgentInvites, mintProjectAgentRuntimeToken, postMessage, RestError, uploadAttachment, type ChannelCharter, type ChannelProjectAgentInvite, type Identity, type ProjectAgentChannelRuntime, type ProjectAgentProfile } from "../rest";
 import { isName, isSlug } from "../validation";
 import {
   attemptWakeProxy,
@@ -1166,6 +1166,7 @@ interface SdkWakeSessionState extends RunnerContinuationState {
 }
 
 interface ContinuationScope {
+  topicId?: string | null;
   ref: string | null;
   workId: string | null;
   deliveryId: string | null;
@@ -1559,8 +1560,10 @@ function buildWakeContext(
   cliUpgrade: CliUpgradeNotice | null = null,
   attachments?: WakeContextAttachment[],
   delivery: DirectedDelivery | null = null,
+  conversationProgress: string | null = null,
 ) {
   const body = frame.kind === "message" ? frame.body : (frame.note ?? "");
+  if (frame.conversation_topic_id !== undefined) recent = recent.filter(message => (message.conversation_topic_id ?? null) === frame.conversation_topic_id);
   const rawCharter = charter?.charter ?? null;
   const charterNotice = `\n… [charter truncated; run \`party charter ${channel}\`]`;
   const boundedCharter = truncateCodePointsWithNotice(
@@ -1582,7 +1585,9 @@ function buildWakeContext(
   );
   const boundedDecisionLength =
     boundedDecisionSnapshot === null ? 0 : codePointLength(boundedDecisionSnapshot);
-  let recentBudget = WAKE_AUX_BODY_MAX - boundedCharterLength - boundedDecisionLength;
+  const progress = conversationProgress === null ? null : truncateCodePoints(conversationProgress, Math.min(2000, Math.max(0, WAKE_AUX_BODY_MAX - boundedCharterLength - boundedDecisionLength)));
+  const progressLength = progress === null ? 0 : codePointLength(progress);
+  let recentBudget = WAKE_AUX_BODY_MAX - boundedCharterLength - boundedDecisionLength - progressLength;
   let recentBodyChars = 0;
   let recentBodyTruncated = false;
   const boundedRecent: Array<{
@@ -1625,6 +1630,8 @@ function buildWakeContext(
   return {
     channel,
     seq: frame.seq,
+    conversation_topic_id: frame.conversation_topic_id ?? null,
+    conversation_scope: frame.conversation_topic_id === undefined ? "legacy-mixed" : frame.conversation_topic_id ?? "unassigned",
     sender: frame.sender.name,
     owner: frame.sender.owner ?? null,
     kind: frame.kind,
@@ -1672,10 +1679,11 @@ function buildWakeContext(
     project_agent: projectAgent,
     cli_upgrade: cliUpgrade,
     recent: boundedRecent,
+    ...(progress === null ? {} : { conversation_progress: progress }),
     context_budget: {
       policy: "auxiliary-body-chars-v1",
       max_auxiliary_body_chars: WAKE_AUX_BODY_MAX,
-      auxiliary_body_chars: boundedCharterLength + boundedDecisionLength + recentBodyChars,
+      auxiliary_body_chars: boundedCharterLength + boundedDecisionLength + progressLength + recentBodyChars,
       trigger_body_chars: codePointLength(body),
       trigger_body_truncated: false,
       charter_chars: boundedCharterLength,
@@ -1719,13 +1727,14 @@ export function writeContextFile(
   cliUpgrade: CliUpgradeNotice | null = null,
   attachments?: WakeContextAttachment[],
   delivery: DirectedDelivery | null = null,
+  conversationProgress: string | null = null,
 ): string {
   // dir 必须由调用方按运行实例隔离。文件名只需 seq：同一次唤醒重复写得到同一路径（幂等），
   // 而不同实例——不同身份 / 不同 server / 不同 profile——各在各的目录里。
   const path = join(dir, `${frame.seq}.json`);
   writeFileSync(
     path,
-    JSON.stringify(buildWakeContext(frame, channel, self, recent, charter, projectAgent, cliUpgrade, attachments, delivery), null, 2) + "\n",
+    JSON.stringify(buildWakeContext(frame, channel, self, recent, charter, projectAgent, cliUpgrade, attachments, delivery, conversationProgress), null, 2) + "\n",
     { mode: 0o600 },
   );
   return path;
@@ -1867,6 +1876,7 @@ export interface ServeRunnerContext {
    */
   cwd?: string;
   recent: MsgFrame[];
+  conversationProgress?: string | null;
   charter?: ChannelCharter | null;
   projectAgent?: ProjectAgentRunContext | null;
   cliUpgrade?: CliUpgradeNotice | null;
@@ -2128,7 +2138,7 @@ async function defaultRun(
   sink?: RunnerSessionOutputSink,
 ): Promise<void> {
   const body = frame.kind === "message" ? frame.body : (frame.note ?? "");
-  const file = writeContextFile(ctx.contextDir, frame, ctx.channel, ctx.self, ctx.recent, ctx.charter, ctx.projectAgent ?? null, ctx.cliUpgrade ?? null, ctx.attachments, ctx.delivery ?? null);
+  const file = writeContextFile(ctx.contextDir, frame, ctx.channel, ctx.self, ctx.recent, ctx.charter, ctx.projectAgent ?? null, ctx.cliUpgrade ?? null, ctx.attachments, ctx.delivery ?? null, ctx.conversationProgress ?? null);
   const cmd = ctx.cmd.includes("{file}") ? ctx.cmd.replaceAll("{file}", file) : ctx.cmd;
   const proc = Bun.spawn(["sh", "-c", cmd], {
     stdin: new TextEncoder().encode(body),
@@ -2141,6 +2151,7 @@ async function defaultRun(
       // Nested party commands must stay on the served channel even when the workspace is bound to
       // another one. AP_CHANNEL is informational; resolveChannel intentionally reads this binding.
       AGENTPARTY_CHANNEL: ctx.channel,
+      AGENTPARTY_CONVERSATION_TOPIC_ID: frame.conversation_topic_id ?? "unassigned",
       AP_CONTEXT_FILE: file,
       AP_CHANNEL: ctx.channel,
       AP_SEQ: String(frame.seq),
@@ -2684,14 +2695,15 @@ function readSession(path: string, harness: RunnerHarness): WakeSessionState | n
     : null;
 }
 
-function continuationScope(workdir: string, delivery: DirectedDelivery | null | undefined): ContinuationScope {
+function continuationScope(workdir: string, delivery: DirectedDelivery | null | undefined, topicId?: string | null): ContinuationScope {
   if (delivery === null || delivery === undefined) {
     return {
+      topicId,
       ref: null,
       workId: null,
       deliveryId: null,
       deliveryAttempt: null,
-      path: join(workdir, RUNNER_SESSION_FILE),
+      path: topicId ? continuationPath(workdir, `conversation-topic:${topicId}`) : join(workdir, RUNNER_SESSION_FILE),
       ownerAnswer: false,
       directed: false,
     };
@@ -2705,6 +2717,7 @@ function continuationScope(workdir: string, delivery: DirectedDelivery | null | 
     );
   }
   return {
+    topicId,
     ref,
     workId,
     deliveryId: delivery.id,
@@ -3002,8 +3015,9 @@ function sdkPrompt(
   cliUpgrade: CliUpgradeNotice | null = null,
   attachments?: WakeContextAttachment[],
   delivery: DirectedDelivery | null = null,
+  conversationProgress: string | null = null,
 ): string {
-  return JSON.stringify(buildWakeContext(frame, channel, self, recent, charter, projectAgent, cliUpgrade, attachments, delivery), null, 2) + "\n";
+  return JSON.stringify(buildWakeContext(frame, channel, self, recent, charter, projectAgent, cliUpgrade, attachments, delivery, conversationProgress), null, 2) + "\n";
 }
 
 function sdkThreadId(thread: ThreadLike): string | null {
@@ -3475,6 +3489,7 @@ export function createSdkRunner(opts: SdkRunnerOptions): NonNullable<ServeOption
     env: definedEnv({
       ...process.env,
       AGENTPARTY_CHANNEL: opts.channel,
+      AGENTPARTY_CONVERSATION_TOPIC_ID: scope.topicId ?? "unassigned",
       // #1018：serve 是 owner 亲手起的、绑定到某个频道的常驻监听，它的 runner 会话该有工具面。
       // （isolate / 显式 config 两条路本来就是 explicit 来源，这里只为「回落全局 config」的那条兜住。）
       [MCP_OPT_IN_ENV]: "1",
@@ -3511,8 +3526,12 @@ export function createSdkRunner(opts: SdkRunnerOptions): NonNullable<ServeOption
   const slotFor = (scope: ContinuationScope): SdkSlot => {
     let slot = slots.get(scope.path);
     if (slot === undefined) {
+      // Disk continuation references survive eviction; idle topics do not keep SDK objects forever.
+      if (slots.size >= 8) slots.delete(slots.keys().next().value!);
       slot = { thread: null, session: null, activeThreadFromPersistedSession: false, activeRunKey: null };
       slots.set(scope.path, slot);
+    } else {
+      slots.delete(scope.path); slots.set(scope.path, slot);
     }
     return slot;
   };
@@ -3593,6 +3612,10 @@ export function createSdkRunner(opts: SdkRunnerOptions): NonNullable<ServeOption
           );
         }
         rmSync(sessionPath, { force: true });
+        if (scope.topicId) void (opts.post ?? postMessage)(opts.server, opts.token, opts.channel, {
+          kind: "status", state: "waiting", mentions: [], conversation_topic_id: scope.topicId,
+          note: "原模型会话已失效，正在根据主题进度重建会话；不是恢复原会话。",
+        }).catch(() => {});
       }
     }
     slot.thread = await beforeModel(() => client.startThread(threadOptions));
@@ -3625,7 +3648,7 @@ export function createSdkRunner(opts: SdkRunnerOptions): NonNullable<ServeOption
     if (prepared.has(frame)) return;
     const started = opts.now?.() ?? Date.now();
     mkdirSync(opts.workdir, { recursive: true });
-    const scope = continuationScope(opts.workdir, ctx.delivery);
+    const scope = continuationScope(opts.workdir, ctx.delivery, frame.conversation_topic_id);
     const slot = slotFor(scope);
     // Factory creation plus start/resume validation is model-free. Finish it before the Worker sees
     // `running`, otherwise a crash here would manufacture an unknown model outcome.
@@ -3647,6 +3670,7 @@ export function createSdkRunner(opts: SdkRunnerOptions): NonNullable<ServeOption
     try {
       void post(opts.server, opts.token, opts.channel, {
         kind: "status",
+        ...(frame.conversation_topic_id === undefined ? {} : { conversation_topic_id: frame.conversation_topic_id }),
         state: "working",
         note: `wake ack: ${ctx.self} builtin codex-sdk runner handling seq=${frame.seq}`,
         mentions: [],
@@ -3693,7 +3717,7 @@ export function createSdkRunner(opts: SdkRunnerOptions): NonNullable<ServeOption
           ? ctx.signal.reason
           : new WakeBlockedError("builtin codex-sdk runner aborted", false);
       }
-      let nextPrompt = sdkPrompt(frame, ctx.channel, ctx.self, ctx.recent, ctx.charter ?? null, ctx.projectAgent ?? null, ctx.cliUpgrade ?? null, ctx.attachments, ctx.delivery ?? null);
+      let nextPrompt = sdkPrompt(frame, ctx.channel, ctx.self, ctx.recent, ctx.charter ?? null, ctx.projectAgent ?? null, ctx.cliUpgrade ?? null, ctx.attachments, ctx.delivery ?? null, ctx.conversationProgress ?? null);
       let autoContinuations = 0;
       for (;;) {
         // Await the SDK promise itself. Racing it with AbortSignal would let an SDK implementation
@@ -3918,13 +3942,14 @@ export function createBuiltinRunner(opts: BuiltinRunnerOptions): NonNullable<Ser
       codexArgsPrefix = launch.codexArgsPrefix;
       baseEnv = launch.env;
     }
-    const scope = continuationScope(opts.workdir, ctx.delivery);
+    const scope = continuationScope(opts.workdir, ctx.delivery, frame.conversation_topic_id);
     const sessionPath = scope.path;
     const prior = scopedSession(scope, (path) => readSession(path, opts.harness), `builtin ${opts.harness}`);
     const coldSessionId = prior === null && opts.harness === "claude" ? randomUUID() : null;
     const env = {
       ...baseEnv,
       AGENTPARTY_CHANNEL: opts.channel,
+      AGENTPARTY_CONVERSATION_TOPIC_ID: frame.conversation_topic_id ?? "unassigned",
       // #1018：serve 是 owner 亲手起的、绑定到某个频道的常驻监听，它的 runner 会话该有工具面。
       // （isolate / 显式 config 两条路本来就是 explicit 来源，这里只为「回落全局 config」的那条兜住。）
       [MCP_OPT_IN_ENV]: "1",
@@ -4008,6 +4033,7 @@ export function createBuiltinRunner(opts: BuiltinRunnerOptions): NonNullable<Ser
     try {
       void post(opts.server, opts.token, opts.channel, {
         kind: "status",
+        ...(frame.conversation_topic_id === undefined ? {} : { conversation_topic_id: frame.conversation_topic_id }),
         state: "working",
         note: `wake ack: ${ctx.self} builtin ${opts.harness} runner handling seq=${frame.seq}`,
         mentions: [],
@@ -4019,7 +4045,7 @@ export function createBuiltinRunner(opts: BuiltinRunnerOptions): NonNullable<Ser
     }
     // #479：builtin Claude/Codex 子进程在 runner workdir 内运行；把 context JSON 写到 workdir
     // 内，避免 Claude Code 默认权限模式因读取系统 tmpdir 文件而卡无人批准的权限弹窗。
-    const contextFile = writeContextFile(builtinRunnerContextDir(opts.workdir), frame, ctx.channel, ctx.self, ctx.recent, ctx.charter ?? null, ctx.projectAgent ?? null, ctx.cliUpgrade ?? null, ctx.attachments, ctx.delivery ?? null);
+    const contextFile = writeContextFile(builtinRunnerContextDir(opts.workdir), frame, ctx.channel, ctx.self, ctx.recent, ctx.charter ?? null, ctx.projectAgent ?? null, ctx.cliUpgrade ?? null, ctx.attachments, ctx.delivery ?? null, ctx.conversationProgress ?? null);
     // 绝不把 context JSON 当 argv 传（#120）：argv 对同机任意用户可见（`ps -axww`），
     // 一条私有频道消息的正文、charter、最近 20 条上下文就全泄漏了。
     // 只传 0700 私有目录里的文件路径——protocol_reminder 本来就叫模型「先读本文件」。
@@ -4065,6 +4091,10 @@ export function createBuiltinRunner(opts: BuiltinRunnerOptions): NonNullable<Ser
           );
           const durable = readSession(sessionPath, opts.harness);
           if (durable?.resume_blocked_reason === undefined) rmSync(sessionPath, { force: true });
+          if (scope.topicId) await (opts.post ?? postMessage)(opts.server, opts.token, opts.channel, {
+            kind: "status", state: "waiting", mentions: [], conversation_topic_id: scope.topicId,
+            note: "The saved model session is unavailable. The next attempt will rebuild context from this topic's progress and recent messages.",
+          }).catch(() => {});
           prior = null;
           oldSid = null;
           finalSid = null;
@@ -6254,6 +6284,8 @@ export async function runServe(o: ServeOptions): Promise<number> {
         // wakeFrame 与 frame 的 seq/mentions 完全一致，只多一个标记；`prepare` 与 run 必须拿到
         // **同一个对象**（builtin runner 用帧对象身份查 prepared 缓存，换对象会重跑一次 clone/pull）。
         const wakeFrame = applyPendingSupersedeToTrigger(frame, conn.pendingFrames());
+        let wakeRecent = recent.slice();
+        let conversationProgress: string | null = null;
         if (wakeFrame !== frame) {
           out(
             `  seq ${frame.seq} 在交给 runner 之前已被 seq ${wakeFrame.superseded!.by_seq} 取代` +
@@ -6288,13 +6320,19 @@ export async function runServe(o: ServeOptions): Promise<number> {
               lifecycleController.signal,
               AbortSignal.timeout(prepareTimeoutMs),
             ]);
+            if (frame.conversation_topic_id !== undefined) {
+              wakeRecent = await fetchRecentMessages(o.server, o.token, o.channel, RECENT_MAX,
+                { conversation_topic_id: frame.conversation_topic_id ?? "unassigned" }, preparationSignal);
+              if (frame.conversation_topic_id) conversationProgress = await fetchConversationTopicProgress(o.server, o.token, o.channel, frame.conversation_topic_id, preparationSignal);
+            }
             const preflightContext: ServeRunnerContext = {
               cmd: o.cmd,
               channel: o.channel,
               self,
               contextDir,
               ...(o.runnerCwd === undefined ? {} : { cwd: o.runnerCwd }),
-              recent: recent.slice(),
+              recent: wakeRecent,
+              conversationProgress,
               charter,
               projectAgent: o.projectAgent ?? null,
               cliUpgrade,
@@ -6351,6 +6389,7 @@ export async function runServe(o: ServeOptions): Promise<number> {
             try {
               await (o.post ?? postMessage)(o.server, o.token, o.channel, {
                 kind: "status",
+                ...(frame.conversation_topic_id === undefined ? {} : { conversation_topic_id: frame.conversation_topic_id }),
                 state: "blocked",
                 note,
                 mentions: [],
@@ -6464,6 +6503,7 @@ export async function runServe(o: ServeOptions): Promise<number> {
         try {
           void (o.post ?? postMessage)(o.server, o.token, o.channel, {
             kind: "status",
+                ...(frame.conversation_topic_id === undefined ? {} : { conversation_topic_id: frame.conversation_topic_id }),
             state: "working",
             note: `runner started for seq ${frame.seq}: ${self} runner=${runnerKind}`,
             mentions: [],
@@ -6501,6 +6541,7 @@ export async function runServe(o: ServeOptions): Promise<number> {
           try {
             void (o.post ?? postMessage)(o.server, o.token, o.channel, {
               kind: "status",
+                ...(frame.conversation_topic_id === undefined ? {} : { conversation_topic_id: frame.conversation_topic_id }),
               state: "working",
               note: notice,
               mentions: [],
@@ -6541,7 +6582,8 @@ export async function runServe(o: ServeOptions): Promise<number> {
                 self,
                 contextDir,
                 ...(o.runnerCwd === undefined ? {} : { cwd: o.runnerCwd }),
-                recent: recent.slice(),
+                recent: wakeRecent,
+              conversationProgress,
                 charter,
                 projectAgent: o.projectAgent ?? null,
                 cliUpgrade,
@@ -6701,6 +6743,7 @@ export async function runServe(o: ServeOptions): Promise<number> {
           try {
             await (o.post ?? postMessage)(o.server, o.token, o.channel, {
               kind: "status",
+                ...(frame.conversation_topic_id === undefined ? {} : { conversation_topic_id: frame.conversation_topic_id }),
               state: "waiting",
               note: idleNote,
               mentions: [],
@@ -6739,6 +6782,7 @@ export async function runServe(o: ServeOptions): Promise<number> {
           try {
             await (o.post ?? postMessage)(o.server, o.token, o.channel, {
               kind: "status",
+                ...(frame.conversation_topic_id === undefined ? {} : { conversation_topic_id: frame.conversation_topic_id }),
               state: "blocked",
               note,
               mentions: [],
@@ -6766,6 +6810,7 @@ export async function runServe(o: ServeOptions): Promise<number> {
           try {
             await (o.post ?? postMessage)(o.server, o.token, o.channel, {
               kind: "status",
+                ...(frame.conversation_topic_id === undefined ? {} : { conversation_topic_id: frame.conversation_topic_id }),
               state: "blocked",
               note,
               mentions: [],
@@ -6815,6 +6860,7 @@ export async function runServe(o: ServeOptions): Promise<number> {
             try {
               await (o.post ?? postMessage)(o.server, o.token, o.channel, {
                 kind: "status",
+                ...(frame.conversation_topic_id === undefined ? {} : { conversation_topic_id: frame.conversation_topic_id }),
                 state: "blocked",
                 note: finalNote,
                 mentions: [],

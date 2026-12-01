@@ -8,11 +8,11 @@ import { readFileSync } from "node:fs";
 // 所以用源码契约把它们钉死——任何一条被改回去，这里立刻变红。
 const source: string = readFileSync(new URL("./Channel.tsx", import.meta.url), "utf8");
 
-// loadInitialPage 的函数体（到 `}, [slug, token]);` 为止）
+// loadInitialPage 的函数体（到 `}, [slug, token, topicScope]);` 为止）
 function loadInitialPageBody(): string {
   const start = source.indexOf("const loadInitialPage = useCallback(");
   expect(start).toBeGreaterThan(-1);
-  const end = source.indexOf("}, [slug, token]);", start);
+  const end = source.indexOf("}, [slug, token, topicScope]);", start);
   expect(end).toBeGreaterThan(start);
   return source.slice(start, end);
 }

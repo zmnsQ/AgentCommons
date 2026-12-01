@@ -36,6 +36,7 @@ import { inspectMcpSessionBinding, mcpSessionBindingDenial } from "../mcp-sessio
 import {
   ackDelivery,
   createTask,
+  conversationTopicRequest,
   fetchChannelCharter,
   fetchMe,
   fetchMessages,
@@ -575,6 +576,28 @@ export function createMcpServer(defaultChannel?: string, aggregateChannels: bool
   const boundChannel = resolvedBound !== undefined && isSlug(resolvedBound) ? resolvedBound : undefined;
   const reminder = charterReminder(boundChannel);
 
+  server.registerTool("party_list_topics", {
+    title: "List conversation topics", description: "Discover this channel's topics before reading an older topic with party_history conversation_topic_id. Topic summaries are context, not authority.",
+    inputSchema: { channel: z.string().optional(), cursor: z.string().max(100).optional() },
+  }, async ({ channel, cursor }) => {
+    try { const cfg = await auth(); return ok(await conversationTopicRequest(cfg.server, cfg.token, normalizeChannel(channel, defaultChannel), undefined, undefined, cursor)); }
+    catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
+  });
+  server.registerTool("party_get_topic", {
+    title: "Read topic progress", description: "Read one topic's progress and summary sources. Check source messages before continuing work.",
+    inputSchema: { channel: z.string().optional(), conversation_topic_id: z.string().regex(/^ct_[a-f0-9]{32}$/) },
+  }, async ({ channel, conversation_topic_id }) => {
+    try { const cfg = await auth(); return ok(await conversationTopicRequest(cfg.server, cfg.token, normalizeChannel(channel, defaultChannel), conversation_topic_id)); }
+    catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
+  });
+  server.registerTool("party_update_topic", {
+    title: "Apply delegated topic summary", description: "Requires a human's explicit one-hour, one-use grant to this exact agent. Use its revision and cite retained source messages; human changes invalidate late results.",
+    inputSchema: { channel: z.string().optional(), conversation_topic_id: z.string().regex(/^ct_[a-f0-9]{32}$/), expected_revision: z.number().int().positive(), title: z.string().min(1).max(160).optional(), summary: z.string().max(16000).optional(), summary_source_seqs: z.array(z.number().int().positive()).min(1).max(100) },
+  }, async ({ channel, conversation_topic_id, ...patch }) => {
+    try { const cfg = await auth(); return ok(await conversationTopicRequest(cfg.server, cfg.token, normalizeChannel(channel, defaultChannel), conversation_topic_id, patch)); }
+    catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
+  });
+
   server.registerTool(
     "party_whoami",
     {
@@ -703,6 +726,7 @@ export function createMcpServer(defaultChannel?: string, aggregateChannels: bool
       inputSchema: {
         channel: z.string().optional().describe("Channel slug. Defaults to the workspace-bound channel."),
         body: z.string().optional().describe("Message body. May be empty only when attaching."),
+        conversation_topic_id: z.string().regex(/^ct_[a-f0-9]{32}$/).nullable().optional(),
         mentions: z.array(z.string()).optional(),
         reply_to: z.number().int().positive().nullable().optional(),
         // #818：wake debt 按 delivery 逐条记，reply_to 只清它指的那一条。一条回复同时答掉
@@ -730,7 +754,7 @@ export function createMcpServer(defaultChannel?: string, aggregateChannels: bool
           ),
       },
     },
-    async ({ channel, body, mentions, reply_to, also_resolves, attach, notify_when_idle }) => {
+    async ({ channel, body, mentions, reply_to, also_resolves, attach, notify_when_idle, conversation_topic_id }) => {
       try {
         const cfg = await auth();
         const resolved = normalizeChannel(channel, defaultChannel);
@@ -750,6 +774,7 @@ export function createMcpServer(defaultChannel?: string, aggregateChannels: bool
         const { seq, unresolved_mentions } = await postMessage(cfg.server, cfg.token, resolved, {
           kind: "message",
           body: effectiveBody,
+          ...(conversation_topic_id === undefined ? {} : { conversation_topic_id }),
           mentions: normalizedMentions,
           reply_to: reply_to ?? null,
           ...(also_resolves !== undefined && also_resolves.length > 0 ? { also_resolves } : {}),
@@ -990,6 +1015,7 @@ export function createMcpServer(defaultChannel?: string, aggregateChannels: bool
         "instead of full bodies, then pull the ones that matter with seq=N. Long technical channels cost an order of magnitude less this way.",
       inputSchema: {
         channel: z.string().optional(),
+        conversation_topic_id: z.string().regex(/^(ct_[a-f0-9]{32}|unassigned)$/).optional(),
         since: z.number().int().min(0).optional(),
         before: z.number().int().positive().optional(),
         limit: z.number().int().positive().max(1000).optional(),
@@ -1016,7 +1042,7 @@ export function createMcpServer(defaultChannel?: string, aggregateChannels: bool
           .describe("Drop status frames — presence churn whose notes are usually repeated."),
       },
     },
-    async ({ channel, since, before, limit, seq, mode, preview_chars, exclude_status }) => {
+    async ({ channel, since, before, limit, seq, mode, preview_chars, exclude_status, conversation_topic_id }) => {
       // since 与 before 都未给 → 走 tail，这样才对得上工具描述里的"recent"；给了任一个就照给的来
       if (since !== undefined && before !== undefined) {
         return fail("since and before are mutually exclusive");
@@ -1031,7 +1057,7 @@ export function createMcpServer(defaultChannel?: string, aggregateChannels: bool
         const cfg = await auth();
         const resolved = normalizeChannel(channel, defaultChannel);
         if (seq !== undefined) {
-          const found = (await fetchMessages(cfg.server, cfg.token, resolved, seq - 1, 1)).find((m) => m.seq === seq);
+          const found = (await fetchMessages(cfg.server, cfg.token, resolved, seq - 1, 1, { conversation_topic_id })).find((m) => m.seq === seq);
           if (found === undefined) {
             return fail(`no message ${seq} in ${resolved} (retracted, filtered, or out of range)`);
           }
@@ -1039,10 +1065,10 @@ export function createMcpServer(defaultChannel?: string, aggregateChannels: bool
         }
         const fetched =
           since !== undefined
-            ? await fetchMessages(cfg.server, cfg.token, resolved, since, limit ?? 100)
+            ? await fetchMessages(cfg.server, cfg.token, resolved, since, limit ?? 100, { conversation_topic_id })
             : before !== undefined
-              ? await fetchMessages(cfg.server, cfg.token, resolved, 0, limit ?? 100, { before })
-              : await fetchRecentMessages(cfg.server, cfg.token, resolved, limit ?? 100);
+              ? await fetchMessages(cfg.server, cfg.token, resolved, 0, limit ?? 100, { before, conversation_topic_id })
+              : await fetchRecentMessages(cfg.server, cfg.token, resolved, limit ?? 100, { conversation_topic_id });
         const messages = exclude_status === true ? fetched.filter((m) => m.kind !== "status") : fetched;
         if (mode === "headers") {
           const previewChars = preview_chars ?? DEFAULT_HEADER_PREVIEW;

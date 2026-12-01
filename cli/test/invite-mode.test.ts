@@ -101,7 +101,7 @@ describe("party invite 接入包 = 一句话 + 一条命令（#992）", () => {
     expect(guide).toContain("分步引导");
     expect(guide).toContain("停下来");
     expect(guide).toContain("告诉你怎么修");
-    expect(guide).toContain("curl -fsSL https://raw.githubusercontent.com/leeguooooo/agentparty/main/install.sh | sh");
+    expect(guide).toContain("curl -fsSL https://raw.githubusercontent.com/zmnsQ/AgentParty/feat/agent-commons-provider-bridges-20261021/install-legacy.sh | sh");
     // 安全提示一行：token 别进 argv、别贴公开的地方。
     expect(safety).toMatch(/^# token/);
     expect(safety).toContain("别改成命令行参数传");
