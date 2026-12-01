@@ -176,6 +176,8 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  width: auto;
+  min-width: 0;
   height: 36px;
   max-width: 220px;
   padding: 0 13px;
