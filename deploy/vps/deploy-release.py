@@ -282,6 +282,13 @@ class EntryAssets(HTMLParser):
             self.paths.add(relative)
 
 
+def public_asset_path(relative):
+    # Workers Assets canonicalizes HTML URLs to extensionless paths.
+    if relative == "index.html":
+        return "/"
+    return "/" + quote(relative[:-5] if relative.endswith(".html") else relative, safe="/")
+
+
 def verify_release(new, sha, manifest, retained, event_pid, tunnel_pid):
     for origin in [LOCAL, HOST]:
         wait_health(origin, sha)
@@ -298,9 +305,9 @@ def verify_release(new, sha, manifest, retained, event_pid, tunnel_pid):
     for relative in sorted(critical):
         expected = manifest.get("web/dist/" + relative, retained.get(relative))
         need(expected is not None, "unmanifested_entry_asset")
-        url_path = "/" if relative == "index.html" else "/" + quote(relative, safe="/")
+        url_path = public_asset_path(relative)
         code, payload = request(HOST + url_path + "?deployment_check=" + sha)
-        need(code == 200 and hashlib.sha256(payload).hexdigest() == expected, "public_asset_checksum_mismatch")
+        need(code == 200 and hashlib.sha256(payload).hexdigest() == expected, "public_asset_checksum_mismatch:" + relative)
     need(get("http://127.0.0.1:8798/health").get("ok") is True, "event_health_changed")
     service("is-active", "--quiet", APP)
     need(service_pid(EVENT) == event_pid, "event_service_restarted")

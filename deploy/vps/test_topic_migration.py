@@ -16,6 +16,11 @@ spec.loader.exec_module(rollout)
 
 
 class TopicMigrationTest(unittest.TestCase):
+    def test_html_assets_use_the_canonical_url(self):
+        self.assertEqual(rollout.public_asset_path("index.html"), "/")
+        self.assertEqual(rollout.public_asset_path("cli/personal-agent.html"), "/cli/personal-agent")
+        self.assertEqual(rollout.public_asset_path("cli/personal-guide.js"), "/cli/personal-guide.js")
+
     def package(self, schema, include_migration, migrations=None):
         files = {name: b"fixture" for name in rollout.REQUIRED}
         if include_migration:
