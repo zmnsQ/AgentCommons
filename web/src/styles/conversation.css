@@ -1455,15 +1455,15 @@ div.composer .mention-tier--wakeable { color: var(--t-blue); }
 }
 /* 同人连续消息：只收起身份，保留时间/状态/引用/操作。边界由列表层给 grouped。 */
 .msg-card--grouped { padding-top: 2px; }
-.msg-card--grouped .msg-head { min-height: 0; }
-.msg-card--grouped .msg-avatar,
-.msg-card--grouped .msg-sender,
-.msg-card--grouped .msg-kind,
-.msg-card--grouped .msg-lineage,
-.msg-card--grouped .msg-client-version,
-.msg-card--grouped .msg-identity-disambig { display: none; }
-.msg-card--grouped .msg-head-main { gap: 6px; }
-.msg-card--grouped .msg-time { opacity: 0.45; }
+.stream article.msg-card--grouped .msg-head { min-height: 0; }
+.stream article.msg-card--grouped .msg-avatar,
+.stream article.msg-card--grouped .msg-sender,
+.stream article.msg-card--grouped .msg-kind,
+.stream article.msg-card--grouped .msg-lineage,
+.stream article.msg-card--grouped .msg-client-version,
+.stream article.msg-card--grouped .msg-identity-disambig { display: none; }
+.stream article.msg-card--grouped .msg-head-main { gap: 6px; }
+.stream article.msg-card--grouped .msg-time { opacity: 0.45; }
 .msg-sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;

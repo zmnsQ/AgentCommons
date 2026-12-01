@@ -33,9 +33,9 @@ import time
 
 BASE = Path("/opt/agentparty-commons")
 CURRENT = BASE / "current"
-OLD = BASE / "releases/agent-commons-web-c2433cec3ad6"
-OLD_WORKER = "c2433cec3ad6f940cef53506be7b1ca33dc22bde"
-OLD_UI = "c2433cec3ad6f940cef53506be7b1ca33dc22bde"
+OLD = BASE / "releases/agent-commons-web-3afdf4b590c8"
+OLD_WORKER = "3afdf4b590c8dbddaa72d326d39056310ee4dfc1"
+OLD_UI = "3afdf4b590c8dbddaa72d326d39056310ee4dfc1"
 STATE = Path("/var/lib/agentparty-commons/state")
 BACKUPS = Path("/var/backups/agentparty-commons")
 HOST = "https://agentparty.402887.xyz"
